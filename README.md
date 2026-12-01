@@ -58,6 +58,20 @@ The motion has to fill 70% of the phase, so a phase policy must be *trained* at
 `period = T / 0.7`, where `T` is the motion's own duration. Upstream's
 `scripts/phase_recipe.py` computes this; the simulator reuses it.
 
+### One correction to a sentence that is still floating around
+
+Upstream's own `microduck_rl` README used to say that only **constant-command**
+policies can be published, and that phase-driven ones are out of reach for a community
+repo. **That was true of upstream's publisher and it is not true of ours.** Our fork's
+publisher builds phase policies (`--encoding phase --period-s <s>`) and posture-flag
+ones, and the manifest it writes is checked against the daemon's own decoding rules
+before anything is uploaded.
+
+So the simulator renders all of them, and the site can offer them. What the daemon
+still does not read is the manifest's `period_s` — the robot takes the period from its
+own `[policy] ground_pick_period` — which is why the period is the one number a
+reader has to be told, and why this simulator reports it so prominently.
+
 When the two periods disagree, the preview says so in plain language:
 
 > 这条策略训练时的周期是 9.420s，动作要到相位 1.00 才播完，而真机在 0.70 就交还控制权
@@ -136,25 +150,59 @@ whether the move will be cut off.
 ## Running it
 
 ```bash
-pip install -r requirements.txt
+uv sync                                  # or: pip install -r requirements.txt
 export MICRODUCK_RL=/path/to/microduck_rl     # the upstream training checkout
-python scripts/serve.py --root /var/lib/microduck-policies --port 8791
+uv run microduck-sim-serve --root /var/lib/microduck-policies --port 8791
 ```
 
 `MICRODUCK_RL` is where the MJCF assets and the upstream scripts live. The simulator
 reads from that checkout and never writes to it.
 
-Render one policy to an mp4 — this is how the publishing pipeline produces
-`media/preview.mp4`, the file `robotctl policy search` looks for first:
+### Rendering a clip
+
+This is how the publishing pipeline produces `media/preview.mp4`, the file
+`robotctl policy search` looks for first. The flags use the publisher's own vocabulary
+— `--encoding`, `--period-s`, `--end-phase`, `--install-class`, `--duration-s` — so the
+two never have to be translated by hand.
 
 ```bash
-python scripts/render_policy.py \
+# a run directory: the class and the period are read out of the training config
+uv run render-policy \
     --run-dir logs/rsl_rl/<experiment>/<run> \
     --out publish-<name>/media/preview.mp4
+
+# a single ONNX, with the numbers the publisher computed
+uv run render-policy policy.onnx \
+    --encoding phase --install-class c \
+    --period-s 13.457143 --end-phase 0.7 --duration-s 9.42 \
+    --out media/preview.mp4
+
+# what the publisher needs to know about a render
+uv run render-policy policy.onnx --out clip.mp4 --print-json
 ```
 
-The class and the period are read out of the training config when the run directory has
-them; state them explicitly with `--class` / `--period-s` / `--duration-s` otherwise.
+From the training checkout, the same thing with the simulator as the project:
+
+```bash
+uv run --project ../microduck-sim render-policy --onnx policy.onnx --out clip.mp4
+```
+
+The clip then goes into the repo with the publisher's `--video` flag:
+
+```bash
+uv run publish --onnx policy.onnx --repo <owner>/microduck-<name> \
+    --kind episodic --duration-s 4.0 --video media/preview.mp4
+```
+
+`--end-phase` is accepted for symmetry with the publisher, but note what it can and
+cannot do: **the daemon has no config key for the hand-back point** — it is 0.7,
+always — so a different value only changes this preview's length, and the renderer says
+so in the notes rather than quietly showing a longer move than the robot will play.
+
+`--print-json` writes the report to stdout as well as to a `.json` file beside the mp4.
+The report carries the three things a publisher needs from a render: the mp4 path, the
+install class (`install_class`) and — for a class-`c` policy — the phase period
+(`period_used_s`) and the duration (`duration_s`).
 
 ---
 

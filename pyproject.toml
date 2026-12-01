@@ -1,0 +1,48 @@
+[project]
+name = "microduck-sim"
+version = "0.1.0"
+description = "A server-side simulator for MicroDuck policies: ONNX in, frames out."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "Apache-2.0" }
+
+# Pinned to what upstream's own lock says, because the observation layout and the BAM
+# actuator model must match the training stack exactly — a different MuJoCo or a
+# different BAM changes what the policy sees, and the preview would then be a
+# simulation of something that is not the robot.
+#
+# The target machine (the policy website's server) has 1 vCPU, ~1 GB of RAM and no
+# GPU. Everything here runs on a CPU.
+dependencies = [
+    "mujoco==3.10.0",
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.24.4",
+    "onnx>=1.16",
+    # The XL330 actuator model the policies were trained against: voltage control
+    # plus a load-dependent friction budget, driven on the CPU by
+    # bam.mujoco.MujocoController. Upstream's exact pin.
+    "better-actuator-models @ git+https://github.com/Rhoban/bam.git@62bd8ce1",
+    # Video out. imageio-ffmpeg ships a static ffmpeg, so the server needs no
+    # system ffmpeg.
+    "imageio>=2.34",
+    "imageio-ffmpeg>=0.5",
+    "pillow>=10",
+]
+
+[project.scripts]
+render-policy = "md_sim.cli:main"
+microduck-sim-serve = "md_sim.serve_cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+# The BAM actuator model is upstream's exact git pin, and it is a direct reference.
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["md_sim"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
