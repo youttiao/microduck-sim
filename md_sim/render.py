@@ -1,0 +1,396 @@
+"""Render a MicroDuck policy ONNX to frames, the way the robot would run it.
+
+This is the simulator the policy website shows visitors. It answers one question:
+*given this ONNX and the way a robot will be configured to run it, what does the duck
+actually do?*
+
+Two rules make the answer honest.
+
+**The command channel is driven the way the daemon drives it.** A phase policy is not
+run with a constant twist: the daemon generates the phase itself, writes
+`[cos 2*pi*phi, sin 2*pi*phi, 0]` into the twist's first two slots, and hands the policy
+back at phi = 0.7. Upstream's own rehearsal script implements that, so the renderer uses
+its `update_ground_pick_phase` rather than writing a phase of its own. A preview that
+played the whole phase, or played at a different rate, would show the user something the
+robot will never do.
+
+**The period is the robot's, not the manifest's.** The community decoder parses
+`command.period_s` and then drops it, so the robot takes the period from its own config.
+The renderer therefore drives the phase at the period the robot will be configured with —
+which is what the install instructions tell the user to type — and separately reports the
+period the policy was TRAINED at, because the two disagreeing is precisely the failure
+that makes a class-`c` policy get cut off mid-move.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator
+
+import mujoco
+import numpy as np
+
+from . import upstream
+from .policy import END_PHASE, PolicySpec
+
+#: The control loop's decimation. mjlab trains at 50 Hz with a 0.002 s timestep.
+DECIMATION = 4
+
+#: Where the trunk starts, and how low it has to get before we call it a fall.
+HOME_TRUNK_Z = 0.125
+FALL_Z = 0.07
+FALL_UP_Z = 0.5
+
+#: How long a run may take in wall-clock seconds before we give up on it.
+WALL_CLOCK_CAP_S = 120.0
+
+
+@dataclass
+class RenderOptions:
+    """Everything about how to render, none of it about which policy."""
+
+    duration_s: float | None = None
+    """Duck time to run. `None` takes it from the policy (a phase policy runs to the
+    daemon's hand-back; a one-shot runs for its `duration_s`)."""
+    fps: int = 25
+    width: int = 480
+    height: int = 360
+    settle_s: float = 0.5
+    """Duck time to keep simulating after the policy stops, so the duck visibly settles."""
+    camera: str = "front"
+    max_wall_s: float = WALL_CLOCK_CAP_S
+    posture_flag: float = 0.0
+    """For a posture-flag policy: 0 = stand, 1 = sit."""
+
+
+@dataclass
+class RenderResult:
+    frames: list[np.ndarray] = field(default_factory=list)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+# -- cameras ------------------------------------------------------------------------
+
+_CAMERAS = {
+    # name -> (azimuth, elevation, distance)
+    "front": (90.0, -10.0, 0.75),
+    "side": (0.0, -8.0, 0.70),
+    "three-quarter": (140.0, -14.0, 0.80),
+    "close": (100.0, -6.0, 0.50),
+}
+
+
+def _make_camera(name: str) -> mujoco.MjvCamera:
+    azimuth, elevation, distance = _CAMERAS.get(name, _CAMERAS["front"])
+    cam = mujoco.MjvCamera()
+    mujoco.mjv_defaultCamera(cam)
+    cam.lookat[:] = [0.0, 0.0, HOME_TRUNK_Z]
+    cam.distance = distance
+    cam.azimuth = azimuth
+    cam.elevation = elevation
+    return cam
+
+
+# -- the scene ---------------------------------------------------------------------
+
+_SCENES = {
+    "walk": "src/mjlab_microduck/robot/microduck/scene.xml",
+    "rollers": "src/mjlab_microduck/robot/microduck/scene_rollers.xml",
+    "ball": "src/mjlab_microduck/robot/microduck/scene_ball.xml",
+}
+
+
+def _build_model(spec: PolicySpec) -> tuple[Any, Any, Any]:
+    """The MuJoCo model with the BAM actuator the policies were trained against."""
+    ip = upstream.infer_policy()
+    xml = upstream.resolve_scene(_SCENES.get(spec.scene, _SCENES["walk"]))
+    bam_model = ip.load_bam_model(ip.BAM_KP_FW, 7.4, 0.0)
+    model, data, bam_ctrl, _names = ip.load_mujoco_with_bam(
+        str(xml), bam_model, 0.005, None, ip.BAM_VIN_MIN
+    )
+    return model, data, bam_ctrl
+
+
+def _place_home(model, data, policy) -> None:
+    """Put the duck on its feet, upright, at the home pose.
+
+    A placement, not a keyframe — the keyframes are poses and this is where the duck
+    starts.
+    """
+    fj = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "trunk_base_freejoint")
+    adr = model.jnt_qposadr[fj]
+    data.qpos[adr + 0] = 0.0
+    data.qpos[adr + 1] = 0.0
+    data.qpos[adr + 2] = HOME_TRUNK_Z
+    data.qpos[adr + 3:adr + 7] = [1, 0, 0, 0]
+    for i, q in enumerate(policy.joint_qpos_indices):
+        data.qpos[q] = policy.default_pose[i]
+    mujoco.mj_forward(model, data)
+
+
+def _trunk_up_z(data, trunk_body_id: int) -> float:
+    """How much of the trunk's up axis still points at the sky. 1.0 = upright."""
+    xmat = data.xmat[trunk_body_id]
+    return float(xmat[8])
+
+
+# -- rendering ---------------------------------------------------------------------
+
+def _class_duration(spec: PolicySpec, options: RenderOptions) -> float:
+    """How much duck time to run."""
+    if options.duration_s is not None:
+        return float(options.duration_s)
+    if spec.is_phase:
+        # The daemon hands back at phi = 0.7, so the phase occupies 0.7 of the period.
+        # A policy whose manifest says otherwise is still run for what the ROBOT will do.
+        if spec.period_s:
+            return END_PHASE * spec.period_s
+        return 4.0 * END_PHASE
+    if spec.duration_s:
+        return float(spec.duration_s)
+    return 3.0
+
+
+def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResult:
+    """Render one policy to frames and a meta block."""
+    options = options or RenderOptions()
+    ip = upstream.infer_policy()
+
+    model, data, bam_ctrl = _build_model(spec)
+
+    # Wire the sessions the way the class demands.
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "data": data,
+        "action_scale": 1.0,
+        "bam_ctrl": bam_ctrl,
+        "new_cmd_obs": True,
+    }
+    if spec.is_phase:
+        # The same network serves as the "walking" policy (the class requires one) and
+        # as the ground-pick policy the daemon drives with the phase.
+        kwargs["walking_onnx_path"] = str(spec.onnx)
+        kwargs["ground_pick_onnx_path"] = str(spec.onnx)
+        kwargs["ground_pick_period"] = spec.period_s or 4.0
+    else:
+        kwargs["walking_onnx_path"] = str(spec.onnx)
+
+    policy = ip.PolicyInference(**kwargs)
+    _place_home(model, data, policy)
+
+    if spec.is_phase:
+        policy.trigger_ground_pick()
+        # The session swap does not refresh the input/output names.
+        policy.input_name = policy.ort_session.get_inputs()[0].name
+        policy.output_name = policy.ort_session.get_outputs()[0].name
+    elif spec.install_class == "s":
+        # A posture-flag policy rides the twist's first slot: 1 = sit, 0 = stand.
+        policy.command[0] = options.posture_flag
+        policy._update_command()
+
+    obs = policy.get_observations()
+    if obs.shape[0] != 61:
+        raise RuntimeError(f"observation is {obs.shape[0]}D; every MicroDuck policy takes 61")
+
+    # MuJoCo's Renderer takes (height, width), not (width, height).
+    renderer = mujoco.Renderer(model, options.height, options.width)
+    cam = _make_camera(options.camera)
+
+    dt = DECIMATION * model.opt.timestep  # 0.02 s = 50 Hz
+    duration = _class_duration(spec, options)
+    run_steps = max(1, int(round(duration / dt)))
+    if spec.is_phase:
+        # The hand-back is the point of a phase policy, and it lands exactly on
+        # `0.7 * period` — which the period's own rounding can put a hair UNDER 0.7,
+        # so the cutoff would never fire and the run would end without handing back.
+        # A couple of extra steps make sure it does.
+        run_steps += 2
+    settle_steps = max(0, int(round(options.settle_s / dt)))
+    render_every = max(1, round(1.0 / (options.fps * dt)))
+
+    frames: list[np.ndarray] = []
+    min_z = HOME_TRUNK_Z
+    fell_over = False
+    fell_at_step: int | None = None
+    handed_back = False
+    handed_back_at_phi: float | None = None
+    last_phi = 0.0
+
+    wall_start = time.perf_counter()
+
+    def _physics() -> None:
+        nonlocal min_z, fell_over, fell_at_step
+        for _ in range(DECIMATION):
+            if bam_ctrl is not None:
+                bam_ctrl.update()
+            mujoco.mj_step(model, data)
+
+    def _sample() -> None:
+        nonlocal min_z, fell_over, fell_at_step
+        adr = model.jnt_qposadr[
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "trunk_base_freejoint")
+        ]
+        z = float(data.qpos[adr + 2])
+        up_z = _trunk_up_z(data, policy.trunk_base_id)
+        min_z = min(min_z, z)
+        if not fell_over and (z < FALL_Z or up_z < FALL_UP_Z):
+            fell_over = True
+            fell_at_step = len(frames)
+
+    step = 0
+    for step in range(run_steps):
+        if spec.is_phase:
+            was_running = policy.ground_pick_mode
+            policy.update_ground_pick_phase(dt)
+            if was_running and not policy.ground_pick_mode:
+                handed_back = True
+                handed_back_at_phi = last_phi
+                # The daemon hands back to the gait here. Hold the last target rather
+                # than letting the same network run on a zero twist.
+                break
+            last_phi = policy.ground_pick_phase
+        action = policy.infer()
+        policy.apply_action(action)
+        _physics()
+        if step % render_every == 0:
+            adr = model.jnt_qposadr[
+                mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "trunk_base_freejoint")
+            ]
+            cam.lookat[0] = float(data.qpos[adr + 0])
+            cam.lookat[1] = float(data.qpos[adr + 1])
+            cam.lookat[2] = 0.12
+            renderer.update_scene(data, camera=cam)
+            frames.append(renderer.render().copy())
+            _sample()
+        if time.perf_counter() - wall_start > options.max_wall_s:
+            break
+
+    # Let the duck settle with the motors holding their last target.
+    for _ in range(settle_steps):
+        _physics()
+        if len(frames) and len(frames) % max(1, render_every) == 0:
+            renderer.update_scene(data, camera=cam)
+            frames.append(renderer.render().copy())
+        if time.perf_counter() - wall_start > options.max_wall_s:
+            break
+
+    wall = time.perf_counter() - wall_start
+    renderer.close()
+
+    duck_time = (step + 1) * dt
+    adr = model.jnt_qposadr[
+        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "trunk_base_freejoint")
+    ]
+    final_z = float(data.qpos[adr + 2])
+
+    notes = list(spec.notes())
+    if fell_over:
+        notes.append(
+            "这只鸭子摔倒了 —— 预览如实反映了训练结果，不是渲染出错。"
+        )
+    if handed_back:
+        notes.append(
+            f"动作在相位 {handed_back_at_phi:.3f} 结束，机器人在 0.700 交还控制权。"
+            if handed_back_at_phi is not None
+            else "动作在真机的交还点结束。"
+        )
+
+    meta: dict[str, Any] = {
+        "policy_id": spec.policy_id,
+        "install_class": spec.install_class,
+        "duration_s": round(duration, 3),
+        "duck_time_s": round(duck_time, 3),
+        "frames": len(frames),
+        "fps": options.fps,
+        "width": options.width,
+        "height": options.height,
+        "wall_s": round(wall, 3),
+        "realtime_factor": round(duck_time / wall, 2) if wall > 0 else None,
+        "fell_over": fell_over,
+        "fell_at_frame": fell_at_step,
+        "min_trunk_z": round(min_z, 4),
+        "final_trunk_z": round(final_z, 4),
+        "handed_back": handed_back,
+        "handed_back_at_phi": round(handed_back_at_phi, 4) if handed_back_at_phi is not None else None,
+        "period_used_s": spec.period_s,
+        "period_trained_s": spec.trained_period_s,
+        "motion_completes_at_phi": (
+            round(spec.motion_completes_at_phi, 4)
+            if spec.motion_completes_at_phi is not None
+            else None
+        ),
+        "end_phase": END_PHASE,
+        "scene": spec.scene,
+        "notes": notes,
+    }
+    return RenderResult(frames=frames, meta=meta)
+
+
+def render_stream(
+    spec: PolicySpec,
+    options: RenderOptions | None = None,
+    realtime: bool = True,
+) -> Iterator[np.ndarray]:
+    """Yield frames as they are produced, for a live stream.
+
+    `realtime` paces the loop to wall-clock time so a viewer sees the duck move at
+    the speed it moves, rather than as fast as the machine can render.
+    """
+    options = options or RenderOptions()
+    ip = upstream.infer_policy()
+    model, data, bam_ctrl = _build_model(spec)
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "data": data,
+        "action_scale": 1.0,
+        "bam_ctrl": bam_ctrl,
+        "new_cmd_obs": True,
+    }
+    if spec.is_phase:
+        kwargs["walking_onnx_path"] = str(spec.onnx)
+        kwargs["ground_pick_onnx_path"] = str(spec.onnx)
+        kwargs["ground_pick_period"] = spec.period_s or 4.0
+    else:
+        kwargs["walking_onnx_path"] = str(spec.onnx)
+    policy = ip.PolicyInference(**kwargs)
+    _place_home(model, data, policy)
+    if spec.is_phase:
+        policy.trigger_ground_pick()
+        policy.input_name = policy.ort_session.get_inputs()[0].name
+        policy.output_name = policy.ort_session.get_outputs()[0].name
+
+    # MuJoCo's Renderer takes (height, width), not (width, height).
+    renderer = mujoco.Renderer(model, options.height, options.width)
+    cam = _make_camera(options.camera)
+    dt = DECIMATION * model.opt.timestep
+    duration = _class_duration(spec, options)
+    run_steps = max(1, int(round(duration / dt)))
+    render_every = max(1, round(1.0 / (options.fps * dt)))
+
+    start = time.perf_counter()
+    for step in range(run_steps):
+        if spec.is_phase:
+            was_running = policy.ground_pick_mode
+            policy.update_ground_pick_phase(dt)
+            if was_running and not policy.ground_pick_mode:
+                break
+        action = policy.infer()
+        policy.apply_action(action)
+        for _ in range(DECIMATION):
+            if bam_ctrl is not None:
+                bam_ctrl.update()
+            mujoco.mj_step(model, data)
+        if step % render_every == 0:
+            renderer.update_scene(data, camera=cam)
+            frame = renderer.render().copy()
+            if realtime:
+                target = start + (step + 1) * dt
+                delay = target - time.perf_counter()
+                if delay > 0:
+                    time.sleep(delay)
+            yield frame
+    renderer.close()

@@ -1,0 +1,203 @@
+# microduck-sim
+
+A server-side simulator for MicroDuck policies: it takes a trained policy's ONNX and
+renders what the duck actually does, so a policy website can show a visitor the move
+before they install it.
+
+It exists because the alternative is a video somebody shot once, which goes stale the
+moment the policy is retrained, and because the interesting failure in a MicroDuck
+policy is not visible in a loss curve — it is the duck falling over at second one, or
+the move being cut off at 70% because the phase was mistrained. Both are visible here.
+
+---
+
+## What it is, and what it is not
+
+**It is** a physics preview: the real MuJoCo model, the real BAM XL330 actuator model,
+the real 61-D observation, the real 50 Hz control loop, the real daemon's phase rules.
+Given the same ONNX and the same configuration a robot would be running under, it shows
+what the duck does.
+
+**It is not** the robot. It does not prove sim2real. A policy that previews beautifully
+can still fail on hardware, and the upstream project's own rule is the one to keep:
+*"sim metrics can pass while the video fails the human eye."* What the preview buys is
+that a person can watch the move and judge it — and that the catalogue can say, honestly,
+whether the duck stayed on its feet.
+
+The `meta` endpoint is the part the catalogue should show beside the video: whether the
+duck fell, whether the move completed before the daemon handed control back, and which
+period the preview ran at.
+
+---
+
+## The one thing that makes a preview wrong
+
+A phase-driven policy (the expressive tricks, the ground pick) is not run with a
+constant twist. **The daemon generates the phase itself**, writes
+`[cos 2*pi*phi, sin 2*pi*phi, 0]` into the twist's first two slots, and hands the
+policy back at **phi = 0.7**. That 0.7 is a hard constant in three independent places:
+
+* `robotd-params`' `DEFAULT_GROUND_PICK_END_PHASE`
+* upstream's own rehearsal script, `scripts/infer_policy.py` (`if new_phase >= 0.7`)
+* the official policy set, where `alpha_ground_pick` has `period_s 4.0` and
+  `duration_s 2.8` — a 2.8 s move inside a 4 s phase, exactly 70%
+
+So the simulator **reuses upstream's `update_ground_pick_phase`** rather than writing a
+phase of its own. A preview that played the whole phase, or played it at a different
+rate, would show the user something the robot will never do.
+
+The second half of the same trap: **the period is the robot's, not the manifest's.** The
+community manifest decoder parses `command.period_s` and then discards it, so the robot
+takes the period from its own `[policy] ground_pick_period`. The simulator therefore
+drives the phase at **the period the robot will be configured with** — which is what the
+install instructions tell the user to type — and separately reports **the period the
+policy was trained at**, because the two disagreeing is exactly the failure that makes a
+class-`c` policy get cut off mid-move.
+
+The motion has to fill 70% of the phase, so a phase policy must be *trained* at
+`period = T / 0.7`, where `T` is the motion's own duration. Upstream's
+`scripts/phase_recipe.py` computes this; the simulator reuses it.
+
+When the two periods disagree, the preview says so in plain language:
+
+> 这条策略训练时的周期是 9.420s，动作要到相位 1.00 才播完，而真机在 0.70 就交还控制权
+> —— 动作会被掐断。用周期 13.457143s 重新训练才能装。
+
+---
+
+## HTTP API
+
+The website calls this across a process boundary, so these four routes are a contract.
+
+| Route | What it returns |
+|---|---|
+| `GET /healthz` | `{"ok": true, "policies": N, "policy_root": "...", "uptime_s": ...}` |
+| `GET /policies.json` | every policy: id, class, periods, the phase completion point, and its notes |
+| `GET /meta/<policy_id>.json` | the render report — see below |
+| `GET /render/<policy_id>.mp4` | the preview clip, rendered on demand and cached on disk |
+| `GET /live/<policy_id>.mjpg` | a live `multipart/x-mixed-replace` stream of the duck running |
+
+The MJPEG route needs no JavaScript on the other end — every browser renders
+`multipart/x-mixed-replace` natively, so a policy page can be:
+
+```html
+<img src="http://127.0.0.1:8791/live/cmu43-walk.mjpg" alt="cmu43-walk">
+```
+
+`meta` is the report the catalogue should show beside the video:
+
+```json
+{
+  "policy_id": "cmu43-walk",
+  "install_class": "c",
+  "duration_s": 9.42,
+  "frames": 237,
+  "fps": 20,
+  "realtime_factor": 1.29,
+  "fell_over": true,
+  "fell_at_frame": 14,
+  "min_trunk_z": 0.0407,
+  "final_trunk_z": 0.0411,
+  "handed_back": true,
+  "handed_back_at_phi": 0.7,
+  "period_used_s": 13.457143,
+  "period_trained_s": 9.42,
+  "motion_completes_at_phi": 1.0,
+  "end_phase": 0.7,
+  "notes": ["…"]
+}
+```
+
+`fell_over` is the honest one. An untrained policy falls over, the preview shows it
+falling over, and the catalogue says so. A simulator that hid that would be worse than
+no simulator.
+
+---
+
+## The policy root
+
+One folder per policy:
+
+```
+<root>/cmu43-walk/policy.onnx        # exactly one, fixed name
+<root>/cmu43-walk/manifest.json       # optional, schema 2
+<root>/cmu43-walk/params/env.yaml     # optional, the training config
+```
+
+A bare `<root>/walk-gait.onnx` also works.
+
+The manifest is the best source: the publisher writes `eval.install_class` and
+`command.period_s` into it. `params/env.yaml` carries the period the policy was
+**trained** at — a different number, and the one the preview needs in order to say
+whether the move will be cut off.
+
+---
+
+## Running it
+
+```bash
+pip install -r requirements.txt
+export MICRODUCK_RL=/path/to/microduck_rl     # the upstream training checkout
+python scripts/serve.py --root /var/lib/microduck-policies --port 8791
+```
+
+`MICRODUCK_RL` is where the MJCF assets and the upstream scripts live. The simulator
+reads from that checkout and never writes to it.
+
+Render one policy to an mp4 — this is how the publishing pipeline produces
+`media/preview.mp4`, the file `robotctl policy search` looks for first:
+
+```bash
+python scripts/render_policy.py \
+    --run-dir logs/rsl_rl/<experiment>/<run> \
+    --out publish-<name>/media/preview.mp4
+```
+
+The class and the period are read out of the training config when the run directory has
+them; state them explicitly with `--class` / `--period-s` / `--duration-s` otherwise.
+
+---
+
+## Measured
+
+On an M3 Pro (2026-12-01), one duck from
+`microduck_rl/src/mjlab_microduck/robot/microduck/scene.xml`:
+
+| | |
+|---|---|
+| model | nq 21, nv 20, nu 14, timestep 0.002 |
+| physics | 31,558 steps/s on one core = 7,890 control steps/s at 50 Hz = **157× realtime** |
+| offscreen render | 38 fps at 320×240 (26.2 ms/frame) |
+| full preview | **~1.3× realtime** — 6.6 s of duck time in ~5 s of wall clock, 165 frames |
+
+The server it is sized for has **1 vCPU and ~1 GB of RAM, no GPU**. A single core there
+is roughly 2.5–4× slower than an M3 Pro's, so expect **0.3–0.5× realtime**: a 9.4 s
+CMU preview takes roughly 20–30 s of wall clock. That is why `/render` caches to disk —
+the second request for the same policy is instant.
+
+---
+
+## Licensing
+
+The robot's mesh files (`microduck_rl/src/mjlab_microduck/robot/microduck/assets/*.stl`)
+are **CC BY-NC-SA 4.0 — non-commercial**. Upstream's *code* is Apache-2.0. This service
+renders with those meshes on a free, non-commercial site, which is compatible, but:
+
+* the service must **credit the licence** and must not be presented as a commercial
+  product;
+* the rendered output inherits the share-alike obligation of the assets.
+
+---
+
+## What it does not do
+
+* **It does not drive a real robot.** Nothing here touches hardware; the renderer is a
+  simulation of the robot's body, not the robot.
+* **It does not run the real daemon.** Upstream's `mjlab_microduck.sim.body_server`
+  serves a MuJoCo body to the actual `robotd` over TCP, which would mean replaying a
+  candidate policy through the real 50 Hz loop, the real safety checks and the real
+  fall detection. That is the strongest possible pre-publish gate and it is worth doing,
+  but it needs the Rust daemon built — see the note in the hand-over.
+* **It does not judge whether a policy is good.** It shows the move and reports whether
+  the duck stayed up. Whether the move is *worth* having is the user's call, and the
+  catalogue should ask them rather than score it.

@@ -1,0 +1,139 @@
+"""Tests for the policy spec: the class, the periods, and the phase arithmetic.
+
+These are the parts a wrong preview would come from, so they are tested without
+rendering anything — the render is slow and needs the upstream checkout.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from md_sim.policy import (  # noqa: E402
+    END_PHASE,
+    PolicySpec,
+    _class_from_env_yaml,
+    _trained_period_from_env_yaml,
+    load_spec,
+)
+
+
+ENV_YAML = """\
+commands:
+  twist:
+    resampling_time_range: !!python/tuple
+    - 3.0
+    - 8.0
+    ranges:
+      lin_vel_x: !!python/tuple
+      - -1.0
+      - 1.0
+      lin_vel_y: !!python/tuple
+      - -1.0
+      - 1.0
+      ang_vel_z: !!python/tuple
+      - -0.5
+      - 0.5
+    viz:
+      z_offset: 0.2
+      scale: 0.5
+    class_type: !!python/name:mjlab_microduck.tasks.mdp.GroundPickPhaseCommand ''
+    period: 9.42
+    randomize_phase: false
+curriculum:
+  action_rate_weight:
+    func: !!python/name:mjlab_microduck.tasks.mdp.reward_weight ''
+"""
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    p = tmp_path / "env.yaml"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_reads_the_trained_period(tmp_path: Path) -> None:
+    """The period is under `commands.twist`, past a `viz:` key that used to end the scan."""
+    assert _trained_period_from_env_yaml(_write(tmp_path, ENV_YAML)) == 9.42
+
+
+def test_reads_the_command_class(tmp_path: Path) -> None:
+    """A phase command means a phase policy, whatever the manifest says."""
+    assert _class_from_env_yaml(_write(tmp_path, ENV_YAML)) == "c"
+
+
+def test_a_velocity_command_is_a_gait(tmp_path: Path) -> None:
+    text = ENV_YAML.replace(
+        "mjlab_microduck.tasks.mdp.GroundPickPhaseCommand",
+        "mjlab.envs.mdp.velocity_command.UniformVelocityCommand",
+    )
+    assert _class_from_env_yaml(_write(tmp_path, text)) == "b"
+
+
+def test_a_zero_velocity_command_is_a_one_shot(tmp_path: Path) -> None:
+    text = ENV_YAML.replace(
+        """      lin_vel_x: !!python/tuple
+      - -1.0
+      - 1.0""",
+        """      lin_vel_x: !!python/tuple
+      - -0.01
+      - 0.01""",
+    ).replace(
+        "mjlab_microduck.tasks.mdp.GroundPickPhaseCommand",
+        "mjlab.envs.mdp.velocity_command.UniformVelocityCommand",
+    )
+    assert _class_from_env_yaml(_write(tmp_path, text)) == "a"
+
+
+def _spec(**kwargs) -> PolicySpec:
+    base = dict(
+        policy_id="p",
+        onnx=Path("/nonexistent.onnx"),
+        install_class="c",
+        period_s=13.457143,
+        trained_period_s=9.42,
+        duration_s=9.42,
+    )
+    base.update(kwargs)
+    return PolicySpec(**base)
+
+
+def test_the_move_is_cut_off_when_it_finishes_late() -> None:
+    """A motion that needs phi = 1.0 does not fit in the daemon's 0.7 window."""
+    spec = _spec()
+    assert spec.motion_completes_at_phi == pytest.approx(1.0)
+    notes = " ".join(spec.notes())
+    assert "掐断" in notes
+    assert "13.457143" in notes
+
+
+def test_a_correctly_trained_policy_is_not_cut_off() -> None:
+    """Trained at T/0.7, the motion finishes exactly on the hand-back."""
+    spec = _spec(period_s=9.42 / 0.7, trained_period_s=9.42 / 0.7)
+    assert spec.motion_completes_at_phi == pytest.approx(END_PHASE)
+    notes = " ".join(spec.notes())
+    assert "掐断" not in notes
+    assert "对得上" in notes
+
+
+def test_the_manifest_states_the_class(tmp_path: Path) -> None:
+    """The publisher writes `eval.install_class`; the site should not have to re-derive it."""
+    folder = tmp_path / "p"
+    folder.mkdir()
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "manifest.json").write_text(json.dumps({
+        "schema_version": 2,
+        "kind": "episodic",
+        "duration_s": 9.42,
+        "command": {"encoding": "phase", "period_s": 13.457143, "end_phase": 0.7},
+        "eval": {"install_class": "c"},
+    }), encoding="utf-8")
+    spec = load_spec("p", folder / "policy.onnx", folder)
+    assert spec.install_class == "c"
+    assert spec.period_s == 13.457143
+    assert spec.duration_s == 9.42

@@ -1,0 +1,229 @@
+"""The simulator's HTTP service.
+
+Four endpoints, and the website calls them across a process boundary, so they are a
+contract and are documented as one.
+
+    GET /healthz                     -> {"ok": true, "policies": N, ...}
+    GET /policies.json               -> [{policy_id, install_class, ...}, ...]
+    GET /meta/<policy_id>.json       -> the render report
+    GET /render/<policy_id>.mp4      -> the preview clip, rendered on demand and cached
+    GET /live/<policy_id>.mjpg       -> a live multipart/x-mixed-replace stream
+
+The server is the standard library's `http.server`, deliberately: the target machine has
+one vCPU and a gigabyte of RAM, and this has to sit next to the website without a
+framework's worth of memory. The MJPEG endpoint needs no JavaScript on the other end —
+every browser renders `multipart/x-mixed-replace` natively.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+from . import policy as policy_mod
+from .render import RenderOptions, render, render_stream
+from .video import jpeg_bytes, write_mp4
+
+#: The multipart boundary of the live stream.
+BOUNDARY = "mdframe"
+
+#: How long a rendered clip is cached on disk.
+CACHE_TTL_S = 24 * 3600
+
+
+class Simulator:
+    """The policy root, the render cache, and the render itself."""
+
+    def __init__(self, root: Path, cache_dir: Path | None = None, options: RenderOptions | None = None):
+        self.root = Path(root).expanduser()
+        self.cache_dir = Path(cache_dir or (self.root / ".sim-cache")).expanduser()
+        self.options = options or RenderOptions()
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._policies: dict[str, policy_mod.PolicySpec] = {}
+        self.started_at = time.time()
+
+    # -- policies ------------------------------------------------------------------
+
+    def refresh(self) -> None:
+        with self._lock:
+            self._policies = policy_mod.discover(self.root)
+
+    def policies(self) -> dict[str, policy_mod.PolicySpec]:
+        with self._lock:
+            if not self._policies:
+                self._policies = policy_mod.discover(self.root)
+            return dict(self._policies)
+
+    def spec(self, policy_id: str) -> policy_mod.PolicySpec | None:
+        return self.policies().get(policy_id)
+
+    # -- rendering -----------------------------------------------------------------
+
+    def _cache_key(self, spec: policy_mod.PolicySpec, options: RenderOptions) -> str:
+        stat = spec.onnx.stat()
+        return f"{spec.policy_id}-{stat.st_mtime_ns:x}-{stat.st_size:x}-{options.fps}-{options.width}x{options.height}-{options.camera}"
+
+    def meta_for(self, spec: policy_mod.PolicySpec, options: RenderOptions | None = None) -> dict[str, Any]:
+        options = options or self.options
+        result = render(spec, options)
+        # `render` already merges the spec's notes with the run's own.
+        return dict(result.meta)
+
+    def render_cached(self, spec: policy_mod.PolicySpec, options: RenderOptions | None = None) -> tuple[Path, dict[str, Any]]:
+        """Render to mp4, reusing a cached clip when there is one."""
+        options = options or self.options
+        key = self._cache_key(spec, options)
+        mp4 = self.cache_dir / f"{key}.mp4"
+        meta_path = self.cache_dir / f"{key}.json"
+
+        if mp4.is_file() and meta_path.is_file() and (time.time() - mp4.stat().st_mtime) < CACHE_TTL_S:
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                meta["cached"] = True
+                return mp4, meta
+            except ValueError:
+                pass
+
+        result = render(spec, options)
+        write_mp4(mp4, result.frames, fps=options.fps)
+        meta = dict(result.meta)
+        meta["cached"] = False
+        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        return mp4, meta
+
+
+def _handler_factory(sim: Simulator):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "microduck-sim"
+
+        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+            # The default logger writes to stderr on every request; the service runs
+            # under systemd and that is noise.
+            pass
+
+        # -- helpers ---------------------------------------------------------------
+
+        def _json(self, payload: Any, status: int = 200) -> None:
+            body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _not_found(self, message: str) -> None:
+            self._json({"error": message}, status=404)
+
+        # -- routes ----------------------------------------------------------------
+
+        def do_GET(self) -> None:  # noqa: N802
+            path = unquote(urlparse(self.path).path)
+
+            if path == "/healthz":
+                self._json({
+                    "ok": True,
+                    "service": "microduck-sim",
+                    "policy_root": str(sim.root),
+                    "policies": len(sim.policies()),
+                    "uptime_s": round(time.time() - sim.started_at, 1),
+                })
+                return
+
+            if path == "/policies.json":
+                out = []
+                for spec in sorted(sim.policies().values(), key=lambda s: s.policy_id):
+                    out.append({
+                        "policy_id": spec.policy_id,
+                        "name": spec.name,
+                        "description": spec.description,
+                        "install_class": spec.install_class,
+                        "period_s": spec.period_s,
+                        "period_trained_s": spec.trained_period_s,
+                        "duration_s": spec.duration_s,
+                        "motion_completes_at_phi": spec.motion_completes_at_phi,
+                        "notes": spec.notes(),
+                    })
+                self._json(out)
+                return
+
+            if path.startswith("/meta/") and path.endswith(".json"):
+                policy_id = path[len("/meta/"):-len(".json")]
+                spec = sim.spec(policy_id)
+                if spec is None:
+                    self._not_found(f"no policy called {policy_id!r}")
+                    return
+                self._json(sim.meta_for(spec))
+                return
+
+            if path.startswith("/render/") and path.endswith(".mp4"):
+                policy_id = path[len("/render/"):-len(".mp4")]
+                spec = sim.spec(policy_id)
+                if spec is None:
+                    self._not_found(f"no policy called {policy_id!r}")
+                    return
+                mp4, _meta = sim.render_cached(spec)
+                body = mp4.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path.startswith("/live/") and path.endswith(".mjpg"):
+                policy_id = path[len("/live/"):-len(".mjpg")]
+                spec = sim.spec(policy_id)
+                if spec is None:
+                    self._not_found(f"no policy called {policy_id!r}")
+                    return
+                self._stream(spec)
+                return
+
+            self._not_found(f"no route for {path}")
+
+        def _stream(self, spec: policy_mod.PolicySpec) -> None:
+            """A multipart/x-mixed-replace MJPEG stream of the policy running."""
+            self.send_response(200)
+            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={BOUNDARY}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                for frame in render_stream(spec, sim.options, realtime=True):
+                    payload = jpeg_bytes(frame)
+                    self.wfile.write(
+                        f"--{BOUNDARY}\r\n"
+                        f"Content-Type: image/jpeg\r\n"
+                        f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
+                    )
+                    self.wfile.write(payload)
+                    self.wfile.write(b"\r\n")
+            except (BrokenPipeError, ConnectionResetError):
+                # The viewer closed the tab. That is normal, not an error.
+                pass
+
+    return Handler
+
+
+def serve(root: Path, host: str = "127.0.0.1", port: int = 8791,
+          cache_dir: Path | None = None, options: RenderOptions | None = None) -> None:
+    """Run the service until interrupted."""
+    sim = Simulator(root, cache_dir=cache_dir, options=options)
+    sim.started_at = time.time()
+    sim.refresh()
+    server = ThreadingHTTPServer((host, port), _handler_factory(sim))
+    server.daemon_threads = True
+    print(f"microduck-sim on http://{host}:{port} — {len(sim.policies())} policies under {root}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

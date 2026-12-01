@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.sim-cache/
+*.mp4
+*.onnx
