@@ -137,3 +137,48 @@ def test_the_manifest_states_the_class(tmp_path: Path) -> None:
     assert spec.install_class == "c"
     assert spec.period_s == 13.457143
     assert spec.duration_s == 9.42
+
+
+def test_a_policy_from_the_hub_still_knows_its_trained_period(tmp_path: Path) -> None:
+    """A published repo has no `params/env.yaml` — that is a local training artifact.
+
+    But the publisher writes the render report into the manifest's `eval.render`,
+    and that report carries the period the policy was TRAINED at. Without this the
+    simulator would silently lose the ability to say the move gets cut off — which
+    is the one thing a preview is for.
+    """
+    folder = tmp_path / "p"
+    folder.mkdir()
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "manifest.json").write_text(json.dumps({
+        "schema_version": 2,
+        "kind": "episodic",
+        "duration_s": 9.42,
+        "command": {"encoding": "phase", "period_s": 13.457143, "end_phase": 0.7},
+        "eval": {
+            "install_class": "c",
+            "render": {"period_used_s": 13.457143, "period_trained_s": 9.42},
+        },
+    }), encoding="utf-8")
+
+    spec = load_spec("p", folder / "policy.onnx", folder)
+    assert spec.trained_period_s == 9.42
+    assert spec.motion_completes_at_phi == pytest.approx(1.0)
+    assert "掐断" in " ".join(spec.notes())
+
+
+def test_the_training_config_beats_the_manifests_render_report(tmp_path: Path) -> None:
+    """`params/env.yaml` is the training config itself, so it wins when both are there."""
+    folder = tmp_path / "p"
+    (folder / "params").mkdir(parents=True)
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "params" / "env.yaml").write_text(ENV_YAML, encoding="utf-8")
+    (folder / "manifest.json").write_text(json.dumps({
+        "schema_version": 2,
+        "kind": "episodic",
+        "command": {"encoding": "phase", "period_s": 13.457143},
+        "eval": {"render": {"period_trained_s": 99.0}},
+    }), encoding="utf-8")
+
+    spec = load_spec("p", folder / "policy.onnx", folder)
+    assert spec.trained_period_s == 9.42

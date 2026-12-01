@@ -80,6 +80,19 @@ def _spec_from_onnx(path: Path, args: argparse.Namespace) -> PolicySpec:
     return _apply_overrides(spec, args)
 
 
+def _parse_twist(text: str | None) -> tuple[float, float, float] | None:
+    """`VX,VY,YAW` as a triple of floats."""
+    if not text:
+        return None
+    parts = [p.strip() for p in text.split(",")]
+    if len(parts) != 3:
+        raise SystemExit(f"--twist wants three numbers, VX,VY,YAW — got {text!r}")
+    try:
+        return tuple(float(p) for p in parts)  # type: ignore[return-value]
+    except ValueError:
+        raise SystemExit(f"--twist wants three numbers, VX,VY,YAW — got {text!r}") from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Render a MicroDuck policy ONNX to a preview clip.",
@@ -106,6 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="where in the cycle the move hands back (the daemon uses 0.7)")
     parser.add_argument("--duration-s", type=float, default=None, help="how many seconds of duck time to run")
     parser.add_argument("--scene", choices=["walk", "rollers", "ball"], default=None)
+    parser.add_argument("--twist", type=str, default=None,
+                        help="the command a gait is driven with, as VX,VY,YAW (default 0.5,0,0 for a gait)")
+    parser.add_argument("--posture-flag", type=float, default=0.0,
+                        help="for a posture-flag policy: 0 = stand, 1 = sit")
     parser.add_argument("--fps", type=int, default=25)
     parser.add_argument("--width", type=int, default=480)
     parser.add_argument("--height", type=int, default=360)
@@ -146,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         height=args.height,
         camera=args.camera,
         settle_s=args.settle_s,
+        twist=_parse_twist(args.twist),
+        posture_flag=args.posture_flag,
     )
 
     if not args.quiet:

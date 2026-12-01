@@ -47,6 +47,18 @@ FALL_UP_Z = 0.5
 #: How long a run may take in wall-clock seconds before we give up on it.
 WALL_CLOCK_CAP_S = 120.0
 
+#: The command a gait is previewed with when the caller names none.
+#:
+#: The Arena races the MicroDuck at forward commands from 0.20 to 1.20 m/s
+#: (`microduck-challenges`), so a gentle walk is inside the range every gait
+#: policy was trained for. Zero is not: a gait driven at zero stands still, and
+#: the policy that cannot stand still falls over — a false verdict on a policy
+#: that walks fine.
+DEFAULT_GAIT_TWIST = (0.5, 0.0, 0.0)
+
+#: The BAM actuator's load-dependent voltage sag, as upstream's rehearsal uses it.
+VIN_DROP_GAIN = 0.1
+
 
 @dataclass
 class RenderOptions:
@@ -64,6 +76,14 @@ class RenderOptions:
     max_wall_s: float = WALL_CLOCK_CAP_S
     posture_flag: float = 0.0
     """For a posture-flag policy: 0 = stand, 1 = sit."""
+    twist: tuple[float, float, float] | None = None
+    """The command a gait is driven with, as `[vx, vy, yaw]`.
+
+    `None` takes the default for the class: a gait walks at
+    `DEFAULT_GAIT_TWIST`, everything else runs at zero. A gait driven at zero
+    is not a gait — it stands there, and a policy that cannot stand still
+    falls over, which would be a false verdict on a policy that is fine.
+    """
 
 
 @dataclass
@@ -108,17 +128,25 @@ def _build_model(spec: PolicySpec) -> tuple[Any, Any, Any]:
     ip = upstream.infer_policy()
     xml = upstream.resolve_scene(_SCENES.get(spec.scene, _SCENES["walk"]))
     bam_model = ip.load_bam_model(ip.BAM_KP_FW, 7.4, 0.0)
+    # The voltage sag gain: upstream's rehearsal default, and the middle of the
+    # range the policies were trained over (0.0 - 0.2, per `BAM_VIN_DROP_GAIN_RANGE`).
+    # With no sag at all the actuator is stronger than the policy ever saw.
     model, data, bam_ctrl, _names = ip.load_mujoco_with_bam(
-        str(xml), bam_model, 0.005, None, ip.BAM_VIN_MIN
+        str(xml), bam_model, 0.005, VIN_DROP_GAIN, ip.BAM_VIN_MIN
     )
     return model, data, bam_ctrl
 
 
-def _place_home(model, data, policy) -> None:
+def _place_home(model, data, policy, bam_ctrl=None) -> None:
     """Put the duck on its feet, upright, at the home pose.
 
     A placement, not a keyframe — the keyframes are poses and this is where the duck
     starts.
+
+    The last three lines are upstream's own setup, copied because they matter: the
+    BAM controller keeps a voltage-drop state and a target from the last step, and
+    the policy's actions are offsets from the target. Without the reset the very
+    first action is computed against the wrong reference, and the duck lurches.
     """
     fj = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "trunk_base_freejoint")
     adr = model.jnt_qposadr[fj]
@@ -128,6 +156,9 @@ def _place_home(model, data, policy) -> None:
     data.qpos[adr + 3:adr + 7] = [1, 0, 0, 0]
     for i, q in enumerate(policy.joint_qpos_indices):
         data.qpos[q] = policy.default_pose[i]
+    if bam_ctrl is not None:
+        bam_ctrl.reset(data.qpos)   # clears voltage-drop state, q_target = current qpos
+    policy.set_position_targets(policy.default_pose)
     mujoco.mj_forward(model, data)
 
 
@@ -154,6 +185,80 @@ def _class_duration(spec: PolicySpec, options: RenderOptions) -> float:
     return 3.0
 
 
+def _build_policy(
+    spec: PolicySpec,
+    options: RenderOptions,
+    ip: Any,
+    model: Any,
+    data: Any,
+    bam_ctrl: Any,
+) -> tuple[Any, dict[str, Any]]:
+    """The inference session, wired the way the install class demands.
+
+    Returns the policy and the command it was driven with. Both render paths
+    (the clip and the live stream) go through here, because a command that is
+    right in one and wrong in the other is exactly the kind of drift that makes
+    a preview lie.
+    """
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "data": data,
+        "action_scale": 1.0,
+        "bam_ctrl": bam_ctrl,
+        "new_cmd_obs": True,
+        # The upstream constructor defaults this to False — the RAW accelerometer.
+        # Every policy in this family was trained on the PROJECTED gravity, and
+        # upstream's own rehearsal passes True. The two agree at rest and diverge
+        # the moment the duck moves, which is exactly the kind of mismatch that
+        # shows up as a duck that wobbles and then falls over.
+        "use_projected_gravity": True,
+    }
+    if spec.is_phase:
+        # The same network serves as the "walking" policy (the class requires one) and
+        # as the ground-pick policy the daemon drives with the phase.
+        kwargs["walking_onnx_path"] = str(spec.onnx)
+        kwargs["ground_pick_onnx_path"] = str(spec.onnx)
+        kwargs["ground_pick_period"] = spec.period_s or 4.0
+    elif spec.install_class == "s":
+        # A posture-flag policy is the sitstand network: the SAME policy sits, holds
+        # the sit, and stands back up, and the posture flag rides in the twist's vx
+        # slot. Loaded as the walking policy it would get a different command
+        # entirely — and the flag would never arrive.
+        kwargs["sitstand_onnx_path"] = str(spec.onnx)
+    else:
+        kwargs["walking_onnx_path"] = str(spec.onnx)
+
+    policy = ip.PolicyInference(**kwargs)
+    _place_home(model, data, policy, bam_ctrl)
+
+    command: dict[str, Any] = {"twist": [0.0, 0.0, 0.0], "posture_flag": None,
+                               "twist_is_default": False}
+
+    if spec.is_phase:
+        policy.trigger_ground_pick()
+        # The session swap does not refresh the input/output names.
+        policy.input_name = policy.ort_session.get_inputs()[0].name
+        policy.output_name = policy.ort_session.get_outputs()[0].name
+    elif spec.install_class == "s":
+        flag = 1.0 if options.posture_flag >= 0.5 else 0.0
+        if flag >= 0.5:
+            # Upstream's own switch: it flips the flag AND keeps the sitstand
+            # session active, which is what lets the duck stand back up.
+            policy.toggle_sit()
+        else:
+            policy._update_command()
+        command["posture_flag"] = flag
+    else:
+        twist = options.twist
+        if twist is None:
+            twist = DEFAULT_GAIT_TWIST if spec.install_class == "b" else (0.0, 0.0, 0.0)
+            command["twist_is_default"] = spec.install_class == "b"
+        policy.set_vel_cmd(*twist)
+        command["twist"] = [round(float(v), 4) for v in twist]
+
+    return policy, command
+
+
 def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResult:
     """Render one policy to frames and a meta block."""
     options = options or RenderOptions()
@@ -162,34 +267,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
     model, data, bam_ctrl = _build_model(spec)
 
     # Wire the sessions the way the class demands.
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "data": data,
-        "action_scale": 1.0,
-        "bam_ctrl": bam_ctrl,
-        "new_cmd_obs": True,
-    }
-    if spec.is_phase:
-        # The same network serves as the "walking" policy (the class requires one) and
-        # as the ground-pick policy the daemon drives with the phase.
-        kwargs["walking_onnx_path"] = str(spec.onnx)
-        kwargs["ground_pick_onnx_path"] = str(spec.onnx)
-        kwargs["ground_pick_period"] = spec.period_s or 4.0
-    else:
-        kwargs["walking_onnx_path"] = str(spec.onnx)
-
-    policy = ip.PolicyInference(**kwargs)
-    _place_home(model, data, policy)
-
-    if spec.is_phase:
-        policy.trigger_ground_pick()
-        # The session swap does not refresh the input/output names.
-        policy.input_name = policy.ort_session.get_inputs()[0].name
-        policy.output_name = policy.ort_session.get_outputs()[0].name
-    elif spec.install_class == "s":
-        # A posture-flag policy rides the twist's first slot: 1 = sit, 0 = stand.
-        policy.command[0] = options.posture_flag
-        policy._update_command()
+    policy, command = _build_policy(spec, options, ip, model, data, bam_ctrl)
 
     obs = policy.get_observations()
     if obs.shape[0] != 61:
@@ -287,6 +365,17 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
     final_z = float(data.qpos[adr + 2])
 
     notes = list(spec.notes())
+    if spec.install_class == "b":
+        vx = float(command["twist"][0])
+        if command.get("twist_is_default"):
+            notes.append(
+                f"这个步态按默认的 {vx:.2f} m/s 前进指令预览 —— 步态策略需要一个指令，"
+                f"零速的话它只是站着。要换速度用 --twist。"
+            )
+        else:
+            notes.append(f"这个步态按 {vx:.2f} m/s 的前进指令预览。")
+    if spec.install_class == "s" and command.get("posture_flag"):
+        notes.append("预览的是坐下（姿态标志 = 1）。")
     if fell_over:
         notes.append(
             "这只鸭子摔倒了 —— 预览如实反映了训练结果，不是渲染出错。"
@@ -324,6 +413,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         ),
         "end_phase": END_PHASE,
         "scene": spec.scene,
+        "command": command,
         "notes": notes,
     }
     return RenderResult(frames=frames, meta=meta)
@@ -343,25 +433,7 @@ def render_stream(
     ip = upstream.infer_policy()
     model, data, bam_ctrl = _build_model(spec)
 
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "data": data,
-        "action_scale": 1.0,
-        "bam_ctrl": bam_ctrl,
-        "new_cmd_obs": True,
-    }
-    if spec.is_phase:
-        kwargs["walking_onnx_path"] = str(spec.onnx)
-        kwargs["ground_pick_onnx_path"] = str(spec.onnx)
-        kwargs["ground_pick_period"] = spec.period_s or 4.0
-    else:
-        kwargs["walking_onnx_path"] = str(spec.onnx)
-    policy = ip.PolicyInference(**kwargs)
-    _place_home(model, data, policy)
-    if spec.is_phase:
-        policy.trigger_ground_pick()
-        policy.input_name = policy.ort_session.get_inputs()[0].name
-        policy.output_name = policy.ort_session.get_outputs()[0].name
+    policy, _command = _build_policy(spec, options, ip, model, data, bam_ctrl)
 
     # MuJoCo's Renderer takes (height, width), not (width, height).
     renderer = mujoco.Renderer(model, options.height, options.width)

@@ -142,6 +142,20 @@ def _manifest_class(manifest: dict[str, Any]) -> str | None:
     return "a" if kind == "episodic" else "b"
 
 
+def _manifest_trained_period(manifest: dict[str, Any]) -> float | None:
+    """The period the policy was TRAINED at, as the publisher's render recorded it.
+
+    The manifest's own `command.period_s` is the period the ROBOT is configured
+    with — a different number. The trained period is the one that says whether the
+    motion fits inside the daemon's 70% window, so it is what a preview needs.
+    """
+    render = (manifest.get("eval") or {}).get("render") or {}
+    value = render.get("period_trained_s")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return None
+
+
 def _read_manifest(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -328,6 +342,16 @@ def load_spec(
                 derived = _class_from_env_yaml(env_yaml)
                 if derived:
                     spec.install_class = derived
+
+        if spec.trained_period_s is None:
+            # A policy pulled from the Hub has no training config — `params/env.yaml`
+            # is a local training artifact and is never published. But the publisher
+            # writes the render's report into the manifest's `eval.render`, and that
+            # report carries the period the policy was TRAINED at. Without it the
+            # simulator cannot say whether the move will be cut off at 70%.
+            trained = _manifest_trained_period(spec.manifest)
+            if trained is not None:
+                spec.trained_period_s = trained
 
     if spec.trained_period_s is not None and spec.period_s is None:
         # Nothing said otherwise: the period the robot will use is the one it was

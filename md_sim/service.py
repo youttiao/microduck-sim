@@ -47,6 +47,7 @@ class Simulator:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._policies: dict[str, policy_mod.PolicySpec] = {}
+        self._root_mtime: float | None = None
         self.started_at = time.time()
 
     # -- policies ------------------------------------------------------------------
@@ -54,11 +55,24 @@ class Simulator:
     def refresh(self) -> None:
         with self._lock:
             self._policies = policy_mod.discover(self.root)
+            self._root_mtime = self._mtime()
+
+    def _mtime(self) -> float | None:
+        """The policy root's own mtime, which changes when a sync lands."""
+        try:
+            return self.root.stat().st_mtime
+        except OSError:
+            return None
 
     def policies(self) -> dict[str, policy_mod.PolicySpec]:
         with self._lock:
-            if not self._policies:
+            # Re-read the root when it has changed: the policies arrive by being
+            # synced in, and a service that only looked once would serve an empty
+            # catalogue until someone restarted it.
+            mtime = self._mtime()
+            if not self._policies or mtime != self._root_mtime:
                 self._policies = policy_mod.discover(self.root)
+                self._root_mtime = mtime
             return dict(self._policies)
 
     def spec(self, policy_id: str) -> policy_mod.PolicySpec | None:
@@ -71,14 +85,55 @@ class Simulator:
         return f"{spec.policy_id}-{stat.st_mtime_ns:x}-{stat.st_size:x}-{options.fps}-{options.width}x{options.height}-{options.camera}"
 
     def meta_for(self, spec: policy_mod.PolicySpec, options: RenderOptions | None = None) -> dict[str, Any]:
+        """The render report for a policy.
+
+        A published policy carries its own report: the publisher rendered it on the
+        training box and wrote the result into the manifest's `eval.render`. Reading
+        that is instant, and it is the report of the artifact that was actually
+        published. Only a policy that was never published has to be rendered here —
+        and on a one-core box that takes tens of seconds, which is longer than the
+        website's own timeout for asking.
+        """
+        published = (spec.manifest.get("eval") or {}).get("render")
+        if isinstance(published, dict) and published:
+            meta = dict(published)
+            meta.setdefault("policy_id", spec.policy_id)
+            meta.setdefault("install_class", spec.install_class)
+            meta.setdefault("period_used_s", spec.period_s)
+            meta.setdefault("period_trained_s", spec.trained_period_s)
+            meta.setdefault("motion_completes_at_phi", spec.motion_completes_at_phi)
+            meta["source"] = "manifest"
+            return meta
+
         options = options or self.options
         result = render(spec, options)
         # `render` already merges the spec's notes with the run's own.
-        return dict(result.meta)
+        meta = dict(result.meta)
+        meta["source"] = "render"
+        return meta
+
+    def published_clip(self, spec: policy_mod.PolicySpec) -> Path | None:
+        """The preview clip that was published with this policy, if it has one.
+
+        `media/preview.mp4` is the path the robot itself looks for first, and the
+        publisher renders it with this same simulator. Serving it beats rendering
+        again: it is instant, and it is byte for byte the clip the robot will play.
+        """
+        folder = spec.onnx.parent
+        for relative in ("media/preview.mp4", "preview.mp4", "replay.mp4"):
+            candidate = folder / relative
+            if candidate.is_file():
+                return candidate
+        return None
 
     def render_cached(self, spec: policy_mod.PolicySpec, options: RenderOptions | None = None) -> tuple[Path, dict[str, Any]]:
         """Render to mp4, reusing a cached clip when there is one."""
         options = options or self.options
+
+        published = self.published_clip(spec)
+        if published is not None:
+            return published, {"source": "published", "cached": True}
+
         key = self._cache_key(spec, options)
         mp4 = self.cache_dir / f"{key}.mp4"
         meta_path = self.cache_dir / f"{key}.json"
