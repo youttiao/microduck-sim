@@ -256,6 +256,23 @@ def _handler_factory(sim: Simulator):
 
         # -- helpers ---------------------------------------------------------------
 
+        def _send_bytes(self, body: bytes, content_type: str) -> None:
+            """Send a body, and survive a client that hangs up mid-download.
+
+            A browser that closes a video tab, or a probe that stops at the
+            first chunk to see whether there is a file there, both close the
+            connection early. That is normal traffic, not an error — without
+            this the server dumps a traceback into the journal every time.
+            """
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
         def _json(self, payload: Any, status: int = 200) -> None:
             body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
@@ -328,12 +345,7 @@ def _handler_factory(sim: Simulator):
                 except NoPublishedPreview:
                     self._no_preview(spec)
                     return
-                body = mp4.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "video/mp4")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_bytes(mp4.read_bytes(), "video/mp4")
                 return
 
             if path.startswith("/slow/") and path.endswith(".mp4"):
@@ -347,12 +359,7 @@ def _handler_factory(sim: Simulator):
                 except NoPublishedPreview:
                     self._no_preview(spec)
                     return
-                body = clip.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "video/mp4")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_bytes(clip.read_bytes(), "video/mp4")
                 return
 
             if path.startswith("/live/") and path.endswith(".mjpg"):

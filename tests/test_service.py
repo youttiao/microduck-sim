@@ -190,3 +190,35 @@ def test_the_slow_clip_refuses_when_there_is_no_published_clip(tmp_path: Path) -
     sim = Simulator(root, render_mode="published-only")
     with pytest.raises(NoPublishedPreview):
         sim.slow_clip(sim.spec("p"))
+
+
+def test_the_server_survives_a_client_that_hangs_up(tmp_path: Path) -> None:
+    """A browser that closes a video tab, or a probe that stops at the first
+    chunk to see whether there is a file there, both close the connection
+    early. That is normal traffic — the server must not fall over on it, and
+    must not fill the journal with tracebacks."""
+    import socket
+
+    root = _root(tmp_path, with_clip=True)
+    port = _free_port()
+    threading.Thread(
+        target=serve, args=(root,), kwargs={"host": "127.0.0.1", "port": port},
+        daemon=True,
+    ).start()
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(f"{base}/healthz", timeout=2).read()
+            break
+        except Exception:
+            time.sleep(0.1)
+
+    # ask for the clip and hang up after the first chunk
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(b"GET /render/p.mp4 HTTP/1.1\r\nHost: x\r\n\r\n")
+        sock.recv(64)
+    time.sleep(0.3)
+
+    # and the next request is still answered
+    health = json.loads(urllib.request.urlopen(f"{base}/healthz", timeout=5).read())
+    assert health["ok"] is True
