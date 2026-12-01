@@ -122,8 +122,36 @@ The website calls this across a process boundary, so these four routes are a con
 | `GET /healthz` | `{"ok": true, "policies": N, "policy_root": "...", "uptime_s": ...}` |
 | `GET /policies.json` | every policy: id, class, periods, the phase completion point, and its notes |
 | `GET /meta/<policy_id>.json` | the render report — see below |
-| `GET /render/<policy_id>.mp4` | the preview clip, rendered on demand and cached on disk |
+| `GET /render/<policy_id>.mp4` | the preview clip: the published one if the policy has it, otherwise rendered on demand and cached on disk |
 | `GET /live/<policy_id>.mjpg` | a live `multipart/x-mixed-replace` stream of the duck running |
+
+### Two ways to answer: `RENDER_MODE`
+
+`on-demand` (the default) renders a policy that has no published clip.
+`published-only` never does: it serves the clip that was published with the
+policy and says so plainly when there is none.
+
+It is a **mode, not a missing feature** — the machine this runs on has one core
+and no GPU, and a render there costs minutes and 600 MB, enough to take the
+website down with it. The decision lives in the deployment file
+(`Environment=RENDER_MODE=published-only` in the unit), so it is visible where
+it is made.
+
+In `published-only` mode:
+
+* `/render/<id>.mp4` with no published clip answers **503** immediately, with a
+  JSON body saying which policy, why, and where a preview would have been.
+  503 rather than 404: "not here right now" is retryable, and a client that
+  retries is right if the machine is ever given a GPU.
+* `/live/<id>.mjpg` refuses the same way — a live stream is a render by
+  definition, and on that box it would be about 0.4 frames a second.
+* `/meta/<id>.json` still answers, and carries `preview_available` and
+  `preview_source` so the **page** can say "this preview was never published"
+  rather than showing a black video box.
+
+On-demand mode keeps a wall-clock cap of 120 seconds, and a render that hits it
+says so (`truncated: true` plus a note) — a truncated preview must not be
+mistaken for a complete one.
 
 The MJPEG route needs no JavaScript on the other end — every browser renders
 `multipart/x-mixed-replace` natively, so a policy page can be:
@@ -152,6 +180,11 @@ The MJPEG route needs no JavaScript on the other end — every browser renders
   "period_trained_s": 9.42,
   "motion_completes_at_phi": 1.0,
   "end_phase": 0.7,
+  "preview_available": true,
+  "preview_source": "published",
+  "renderer_version": "2",
+  "renderer_commit": "097b465",
+  "truncated": false,
   "notes": ["…"]
 }
 ```

@@ -39,6 +39,12 @@ ExecStart=/opt/microduck-sim/.venv/bin/microduck-sim-serve \
     --host 127.0.0.1 --port 8791 \
     --cache-dir /opt/microduck-sim/.cache
 
+# This machine does not render: it serves the clip that was published with the
+# policy. A render here costs minutes and 600 MB on the one core the website
+# also needs, and a single request can hold the service for all of it.
+# Switch it to `on-demand` on a machine that can afford it.
+Environment=RENDER_MODE=published-only
+
 Environment=PYTHONUNBUFFERED=1
 Restart=always
 RestartSec=10

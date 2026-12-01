@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from .render import RenderOptions
-from .service import serve
+from .service import RENDER_MODES, serve
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -22,12 +23,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--width", type=int, default=480)
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--camera", default="front")
+    parser.add_argument("--render-mode", choices=RENDER_MODES,
+                        default=os.environ.get("RENDER_MODE", "on-demand"),
+                        help="on-demand renders a policy that has no published clip; "
+                             "published-only serves only what was published")
     args = parser.parse_args(argv)
 
     options = RenderOptions(
         fps=args.fps, width=args.width, height=args.height, camera=args.camera
     )
-    serve(args.root, host=args.host, port=args.port, cache_dir=args.cache_dir, options=options)
+    serve(args.root, host=args.host, port=args.port, cache_dir=args.cache_dir,
+          options=options, render_mode=args.render_mode)
     return 0
 
 

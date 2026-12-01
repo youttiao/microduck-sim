@@ -37,11 +37,41 @@ BOUNDARY = "mdframe"
 #: How long a rendered clip is cached on disk.
 CACHE_TTL_S = 24 * 3600
 
+#: The two ways this service can answer.
+#:
+#: `on-demand` renders a policy that has no published clip. It is the default,
+#: because on a machine that can afford it, that is the useful behaviour.
+#:
+#: `published-only` never renders: it serves the clip that was published with
+#: the policy and says so plainly when there is none. It is a MODE, not a
+#: missing feature — the box this runs on has one core and no GPU, and a render
+#: there takes minutes and 600 MB, which is enough to take the website down
+#: with it. The decision lives in the deployment file, so it is visible there.
+RENDER_MODES = ("on-demand", "published-only")
+
+#: Why published-only refuses, in the words the site will show.
+PUBLISHED_ONLY_WHY = (
+    "这台服务器不现场渲染：它只发策略自带的已发布片段。"
+    "在这里渲一条要好几分钟、600 MB 内存，而站点和模拟器共用这一台机器。"
+)
+
+
+class NoPublishedPreview(Exception):
+    """This machine will not render, and the policy has no published clip."""
+
+    def __init__(self, policy_id: str):
+        super().__init__(policy_id)
+        self.policy_id = policy_id
+
 
 class Simulator:
     """The policy root, the render cache, and the render itself."""
 
-    def __init__(self, root: Path, cache_dir: Path | None = None, options: RenderOptions | None = None):
+    def __init__(self, root: Path, cache_dir: Path | None = None,
+                 options: RenderOptions | None = None, render_mode: str = "on-demand"):
+        if render_mode not in RENDER_MODES:
+            raise ValueError(f"render_mode must be one of {RENDER_MODES}, got {render_mode!r}")
+        self.render_mode = render_mode
         self.root = Path(root).expanduser()
         self.cache_dir = Path(cache_dir or (self.root / ".sim-cache")).expanduser()
         self.options = options or RenderOptions()
@@ -79,6 +109,11 @@ class Simulator:
     def spec(self, policy_id: str) -> policy_mod.PolicySpec | None:
         return self.policies().get(policy_id)
 
+    @property
+    def may_render(self) -> bool:
+        """Whether this service is allowed to render a policy."""
+        return self.render_mode == "on-demand"
+
     # -- rendering -----------------------------------------------------------------
 
     def _cache_key(self, spec: policy_mod.PolicySpec, options: RenderOptions) -> str:
@@ -104,14 +139,41 @@ class Simulator:
             meta.setdefault("period_trained_s", spec.trained_period_s)
             meta.setdefault("motion_completes_at_phi", spec.motion_completes_at_phi)
             meta["source"] = "manifest"
+            meta.update(self._preview_facts(spec))
             return meta
+
+        if not self.may_render:
+            # No published report and this machine will not render one. Say what
+            # is known rather than nothing, and say that the rest is missing.
+            return {
+                "policy_id": spec.policy_id,
+                "install_class": spec.install_class,
+                "period_used_s": spec.period_s,
+                "period_trained_s": spec.trained_period_s,
+                "motion_completes_at_phi": spec.motion_completes_at_phi,
+                "source": "spec",
+                "notes": [PUBLISHED_ONLY_WHY],
+                **self._preview_facts(spec),
+            }
 
         options = options or self.options
         result = render(spec, options)
         # `render` already merges the spec's notes with the run's own.
         meta = dict(result.meta)
         meta["source"] = "render"
+        meta.update(self._preview_facts(spec))
         return meta
+
+    def _preview_facts(self, spec: policy_mod.PolicySpec) -> dict[str, Any]:
+        """Whether there is a preview to show, and where it came from.
+
+        The site puts a `<video src>` straight into the page, so a browser that
+        gets a 503 shows a black box rather than a sentence. These two keys let
+        the page say "this preview was never published" instead.
+        """
+        if self.published_clip(spec) is not None:
+            return {"preview_available": True, "preview_source": "published"}
+        return {"preview_available": False, "preview_source": "none"}
 
     def published_clip(self, spec: policy_mod.PolicySpec) -> Path | None:
         """The preview clip that was published with this policy, if it has one.
@@ -134,6 +196,9 @@ class Simulator:
         published = self.published_clip(spec)
         if published is not None:
             return published, {"source": "published", "cached": True}
+
+        if not self.may_render:
+            raise NoPublishedPreview(spec.policy_id)
 
         key = self._cache_key(spec, options)
         mp4 = self.cache_dir / f"{key}.mp4"
@@ -195,6 +260,7 @@ def _handler_factory(sim: Simulator):
                     # training box's for the same renderer.
                     "renderer_version": renderer_version(),
                     "renderer_commit": renderer_commit(),
+                    "render_mode": sim.render_mode,
                     "policy_root": str(sim.root),
                     "policies": len(sim.policies()),
                     "uptime_s": round(time.time() - sim.started_at, 1),
@@ -233,7 +299,11 @@ def _handler_factory(sim: Simulator):
                 if spec is None:
                     self._not_found(f"no policy called {policy_id!r}")
                     return
-                mp4, _meta = sim.render_cached(spec)
+                try:
+                    mp4, _meta = sim.render_cached(spec)
+                except NoPublishedPreview:
+                    self._no_preview(spec)
+                    return
                 body = mp4.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "video/mp4")
@@ -248,10 +318,34 @@ def _handler_factory(sim: Simulator):
                 if spec is None:
                     self._not_found(f"no policy called {policy_id!r}")
                     return
+                if not sim.may_render:
+                    # A live stream is a render, by definition. On this box it
+                    # would also be a crawl: software rasterisation is about
+                    # 0.4 frames a second here.
+                    self._no_preview(spec, live=True)
+                    return
                 self._stream(spec)
                 return
 
             self._not_found(f"no route for {path}")
+
+        def _no_preview(self, spec: policy_mod.PolicySpec, live: bool = False) -> None:
+            """There is nothing to show, and here is why.
+
+            503 rather than 404: "not here right now" is retryable, and if this
+            machine is ever given a GPU, a client that retries is right. The body
+            says which policy and where to look instead, so a person reading the
+            log knows what to do.
+            """
+            self._json({
+                "error": "no preview to serve",
+                "policy_id": spec.policy_id,
+                "why": PUBLISHED_ONLY_WHY,
+                "looked_for": "media/preview.mp4",
+                "render_mode": sim.render_mode,
+                "live": live,
+                "renderer_version": renderer_version(),
+            }, status=503)
 
         def _stream(self, spec: policy_mod.PolicySpec) -> None:
             """A multipart/x-mixed-replace MJPEG stream of the policy running."""
@@ -277,9 +371,10 @@ def _handler_factory(sim: Simulator):
 
 
 def serve(root: Path, host: str = "127.0.0.1", port: int = 8791,
-          cache_dir: Path | None = None, options: RenderOptions | None = None) -> None:
+          cache_dir: Path | None = None, options: RenderOptions | None = None,
+          render_mode: str = "on-demand") -> None:
     """Run the service until interrupted."""
-    sim = Simulator(root, cache_dir=cache_dir, options=options)
+    sim = Simulator(root, cache_dir=cache_dir, options=options, render_mode=render_mode)
     sim.started_at = time.time()
     sim.refresh()
     server = ThreadingHTTPServer((host, port), _handler_factory(sim))
