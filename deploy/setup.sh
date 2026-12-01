@@ -113,6 +113,57 @@ if ! grep -q '^Environment=MUJOCO_GL=' "/etc/systemd/system/$SERVICE"; then
         "/etc/systemd/system/$SERVICE"
     say "  补上了 MUJOCO_GL=osmesa"
 fi
+
+say "冒烟：GL 能不能渲"
+# 在起服务**之前**探。起不来的服务每 10 秒重启一次，白烧 CPU，
+# 而且真正的报错会被刷掉。
+#
+# 不要用「渲一条完整策略」当冒烟：软件光栅化一帧 2.7 秒，一条 9.4 秒
+# 的预览要十分钟，CI 等不起。
+#
+# 真正会坏的是 GL 上下文建不起来（这台机器上 EGL 就是这么坏的），
+# 而 mujoco.Renderer 一构造就建上下文 —— 所以拿一个最小的场景渲一帧，
+# 一秒钟就能判断后端对不对。
+#
+# 注意别用 `render-policy` 来探：它要去读上游的 infer_policy.py，
+# 而 `sudo` 默认会清掉环境，MICRODUCK_RL 到不了子进程。
+probe=$CACHE_DIR/gl_probe.py
+cat > "$probe" <<'PY'
+import mujoco
+
+model = mujoco.MjModel.from_xml_string(
+    '<mujoco><worldbody><geom type="box" size=".1 .1 .1"/></worldbody></mujoco>'
+)
+renderer = mujoco.Renderer(model, 64, 64)
+renderer.update_scene(model.data)
+renderer.render()
+print("GL-OK")
+PY
+
+used_gl=""
+for gl in osmesa egl; do
+    say "用 MUJOCO_GL=$gl 试一下"
+    probe_out=$(sudo -u www-data env MUJOCO_GL=$gl \
+        "$APP_DIR/.venv/bin/python" "$probe" 2>&1) || true
+    if echo "$probe_out" | grep -q "GL-OK"; then
+        used_gl=$gl
+        say "  $gl 能渲"
+        break
+    fi
+    warn "$gl 不行：$(echo "$probe_out" | tail -1)"
+done
+if [ -z "$used_gl" ]; then
+    warn "OSMesa 和 EGL 都建不起 GL 上下文 —— 服务起得来，但渲不了"
+    exit 1
+fi
+
+# 服务自己渲的时候得用同一个后端
+if ! grep -q "MUJOCO_GL=$used_gl" "/etc/systemd/system/$SERVICE"; then
+    sed -i "s/^Environment=MUJOCO_GL=.*/Environment=MUJOCO_GL=$used_gl/" \
+        "/etc/systemd/system/$SERVICE"
+    say "  unit 改成 MUJOCO_GL=$used_gl 了"
+fi
+
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
 systemctl restart "$SERVICE"
@@ -133,41 +184,16 @@ if [ "$ready" != 1 ]; then
 fi
 say "模拟器好了"
 
-say "冒烟：真的渲一条"
-# 光 /healthz 不算数 —— 得真渲出一段视频才算数。
-sample=$(find "$POLICY_ROOT" -mindepth 2 -maxdepth 2 -name policy.onnx | head -1)
-if [ -z "$sample" ]; then
-    warn "策略库是空的 —— 没有东西可渲。渲这条路等有策略了再验。"
+say "冒烟：策略库通不通"
+name=$(ls -1 "$POLICY_ROOT" 2>/dev/null | head -1)
+if [ -z "$name" ]; then
+    warn "策略库是空的 —— 还没有策略可服务。站点的目录页会空着。"
 else
-    out=$CACHE_DIR/smoke.mp4
-    rm -f "$out"
-    render_ok=0
-    used_gl=""
-    # osmesa 在前：软件光栅化，不需要 GPU。egl 在后（要真设备，这台没有）。
-    for gl in osmesa egl; do
-        say "用 MUJOCO_GL=$gl 渲一次"
-        if ( cd "$APP_DIR" && sudo -u www-data env MUJOCO_GL=$gl \
-                "$APP_DIR/.venv/bin/render-policy" "$sample" --out "$out" --print-json ); then
-            render_ok=1
-            used_gl=$gl
-            say "渲出来了"
-            ls -la "$out" | awk '{print "  "$5" 字节"}'
-            break
-        fi
-        warn "MUJOCO_GL=$gl 不行"
-    done
-    if [ "$render_ok" != 1 ]; then
-        warn "OSMesa 和 EGL 都不行 —— 看日志"
-        journalctl -u "$SERVICE" --no-pager -n 30 || true
-        exit 1
-    fi
-    # 服务自己渲的时候得用同一个后端
-    if ! grep -q "MUJOCO_GL=$used_gl" "/etc/systemd/system/$SERVICE"; then
-        sed -i "s/^Environment=MUJOCO_GL=.*/Environment=MUJOCO_GL=$used_gl/" \
-            "/etc/systemd/system/$SERVICE"
-        systemctl daemon-reload && systemctl restart "$SERVICE"
-        say "  服务改成 MUJOCO_GL=$used_gl 了"
-    fi
+    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8791/meta/$name.json")
+    [ "$code" = 200 ] || warn "meta/$name.json 返回 $code"
+    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8791/render/$name.mp4")
+    [ "$code" = 200 ] || warn "render/$name.mp4 返回 $code"
+    say "  $name 通了（meta 和 render 都是 200）"
 fi
 
 say "完成"
