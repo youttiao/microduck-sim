@@ -135,7 +135,11 @@ say "冒烟：GL 能不能渲"
 #
 # 注意别用 `render-policy` 来探：它要去读上游的 infer_policy.py，
 # 而 `sudo` 默认会清掉环境，MICRODUCK_RL 到不了子进程。
-probe=$CACHE_DIR/gl_probe.py
+# 探针脚本用完就删 —— cache 目录里只该有渲出来的片子。
+probe=$(mktemp /tmp/microduck-gl-probe.XXXXXX.py)
+# 探针是用 www-data 跑的，所以它得读得到这个文件。
+chmod 644 "$probe"
+trap 'rm -f "$probe"' EXIT
 cat > "$probe" <<'PY'
 import mujoco
 
