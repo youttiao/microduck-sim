@@ -134,8 +134,9 @@ import mujoco
 model = mujoco.MjModel.from_xml_string(
     '<mujoco><worldbody><geom type="box" size=".1 .1 .1"/></worldbody></mujoco>'
 )
+data = mujoco.MjData(model)
 renderer = mujoco.Renderer(model, 64, 64)
-renderer.update_scene(model.data)
+renderer.update_scene(data)
 renderer.render()
 print("GL-OK")
 PY
