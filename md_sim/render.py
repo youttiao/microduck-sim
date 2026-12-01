@@ -297,6 +297,13 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
     handed_back_at_phi: float | None = None
     last_phi = 0.0
 
+    # A duck that is SUPPOSED to sit is low. The official sitstand policy settles
+    # at a trunk height of about 0.06 m, which is below the height at which a
+    # standing duck counts as fallen — so for that case only the trunk's
+    # up-axis decides, and a duck that sits down upright has not fallen.
+    sitting = spec.install_class == "s" and options.posture_flag >= 0.5
+    fall_z = 0.0 if sitting else FALL_Z
+
     wall_start = time.perf_counter()
 
     def _physics() -> None:
@@ -314,7 +321,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         z = float(data.qpos[adr + 2])
         up_z = _trunk_up_z(data, policy.trunk_base_id)
         min_z = min(min_z, z)
-        if not fell_over and (z < FALL_Z or up_z < FALL_UP_Z):
+        if not fell_over and (z < fall_z or up_z < FALL_UP_Z):
             fell_over = True
             fell_at_step = len(frames)
 
