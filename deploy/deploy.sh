@@ -18,7 +18,9 @@ ROOT="$(dirname "$HERE")"
 HOST="${MICRODUCK_HOST:-dedirock18}"
 PORT="${MICRODUCK_PORT:-}"
 
-REMOTE_REPO=/opt/microduck-sim/repo
+REMOTE=/opt/microduck-sim
+NEW=/opt/microduck-sim.new
+OLD=/opt/microduck-sim.old
 SIM_URL=https://microduck.20231114.xyz/sim
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -32,24 +34,33 @@ ssh_run() {
     fi
 }
 
-say "推代码到 $HOST:$REMOTE_REPO"
+say "推代码到 $HOST:$REMOTE"
+# .venv / .cache / upstream 是服务器上的东西，别覆盖 —— venv 重装一次要好几分钟。
+# 代码先解到临时目录，再换过去，免得解一半服务就没文件了。
 tar czf - \
-    --exclude='.git' --exclude='.venv' --exclude='__pycache__' \
-    --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.DS_Store' \
+    --exclude='.git' --exclude='.venv' --exclude='.cache' --exclude='upstream' \
+    --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
+    --exclude='.DS_Store' \
     -C "$ROOT" . 2>/dev/null | ssh_run "$HOST" \
     "set -e
-     rm -rf $REMOTE_REPO.tmp
-     mkdir -p $REMOTE_REPO.tmp
-     tar xzf - -C $REMOTE_REPO.tmp
-     rm -rf $REMOTE_REPO.old
-     if [ -d $REMOTE_REPO ]; then mv $REMOTE_REPO $REMOTE_REPO.old; fi
-     mv $REMOTE_REPO.tmp $REMOTE_REPO
-     rm -rf $REMOTE_REPO.old
-     find $REMOTE_REPO -name '._*' -delete
+     rm -rf $NEW
+     mkdir -p $NEW
+     tar xzf - -C $NEW
+     find $NEW -name '._*' -delete
+     for keep in .venv .cache upstream python uv-cache; do
+       if [ -e $REMOTE/\$keep ]; then
+         rm -rf $NEW/\$keep
+         mv $REMOTE/\$keep $NEW/\$keep
+       fi
+     done
+     rm -rf $OLD
+     if [ -d $REMOTE ]; then mv $REMOTE $OLD; fi
+     mv $NEW $REMOTE
+     rm -rf $OLD
      echo '  代码到位'"
 
 say "服务器侧安装"
-ssh_run "$HOST" "bash $REMOTE_REPO/deploy/setup.sh"
+ssh_run "$HOST" "bash $REMOTE/deploy/setup.sh"
 
 say "冒烟检查"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$SIM_URL/healthz")

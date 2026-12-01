@@ -3,32 +3,38 @@
 # 服务器侧：把 MicroDuck 策略模拟器装起来 / 更新到最新。
 #
 # 代码不由这个脚本拉 —— 客户端脚本 deploy/deploy.sh 先把代码用
-# tar-over-ssh 推到 /opt/microduck-sim/repo，再调用这里。
+# tar-over-ssh 推到 /opt/microduck-sim，再调用这里。
+#
+# 布局跟 deploy/README.md 一致：
+#   /opt/microduck-sim/.venv/        uv 建的 CPython 3.12
+#   /opt/microduck-sim/md_sim/        代码
+#   /opt/microduck-sim/upstream/      上游训练 checkout 的三块
+#   /opt/microduck-sim/.cache/        渲出来的片子
+#   /var/lib/microduck-policies/      策略库（一条一个目录）
 #
 # 这台机器（dedirock18）有三条硬约束，决定了下面每一步：
 #
-#   1. 没装 git，而且模拟器的依赖里有一个 git 直链（Rhoban/bam）。
+#   1. 没装 git，而模拟器的依赖里有一个 git 直链（Rhoban/bam）。
 #      → 装 git。
-#   2. 系统 Python 是 3.14，但模拟器钉死了 >=3.12,<3.13，mujoco 3.10
-#      和 onnxruntime 没有 cp314 的 wheel。
-#      → 用 uv 拉一个独立的 3.12，装到 /opt 下面（不能放 /root，
-#        www-data 跑服务，ProtectHome=true 会挡住 /root）。
+#   2. 系统 Python 是 3.14，但 bam 钉死了 >=3.12,<3.13，
+#      mujoco 3.10 / onnxruntime 也没有 cp314 的 wheel。
+#      → 用 uv 拉一个独立的 3.12，装到 /opt 下面（不能放 /root：
+#      www-data 跑服务，ProtectHome=true 会挡住 /root）。
 #   3. 没有 GPU，也没有 X。
-#      → MuJoCo 走 EGL + Mesa 的 llvmpipe 软件渲染，装不上再退到 OSMesa。
+#      → MuJoCo 走 EGL + Mesa 的 llvmpipe 软件渲染。**这一条不能忘**：
+#      Linux 上 MUJOCO_GL 不设的话默认走 GLFW，没有 X 就直接失败。
 #
 # 幂等：可以反复跑。
 
 set -euo pipefail
 
 APP_DIR=/opt/microduck-sim
-REPO_DIR=${REPO_DIR:-$APP_DIR/repo}
-RL_DIR=$APP_DIR/microduck_rl
+RL_DIR=$APP_DIR/upstream
 RL_REPO=https://github.com/youttiao/microduck_rl.git
 RL_BRANCH=${RL_BRANCH:-develop}
 SERVICE=microduck-sim.service
 POLICY_ROOT=/var/lib/microduck-policies
-CACHE_DIR=/var/lib/microduck-sim-cache
-ENV_FILE=/etc/microduck-sim.env
+CACHE_DIR=$APP_DIR/.cache
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m警告:\033[0m %s\n' "$*" >&2; }
@@ -41,7 +47,7 @@ apt-get install -y -qq git curl ca-certificates >/dev/null
 apt-get install -y -qq libegl1 libgl1-mesa-dri libglx-mesa0 libosmesa6 >/dev/null
 
 say "Python 3.12"
-# uv 自己也要装在系统路径上，别放 /root
+# uv 装在系统路径上；解释器和 venv 都放 /opt —— www-data 得读得到
 export UV_PYTHON_INSTALL_DIR=$APP_DIR/python
 export UV_CACHE_DIR=$APP_DIR/uv-cache
 if ! command -v uv >/dev/null 2>&1; then
@@ -52,10 +58,7 @@ uv --version
 if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
     uv python install 3.12
     rm -rf "$APP_DIR/.venv"
-    # venv 放在 /opt/microduck-sim 下（默认 uv 会放项目目录里，
-    # 而项目目录每��部署就换一次，venv 留在这儿才不用重装）。
-    # 依赖装进 /opt 下的 venv，解释器也在 /opt 下 —— www-data 读得到
-    ( cd "$REPO_DIR" && \
+    ( cd "$APP_DIR" && \
       UV_PROJECT_ENVIRONMENT="$APP_DIR/.venv" \
       UV_PYTHON_INSTALL_DIR="$UV_PYTHON_INSTALL_DIR" \
       UV_CACHE_DIR="$UV_CACHE_DIR" \
@@ -64,16 +67,12 @@ fi
 "$APP_DIR/.venv/bin/python" -V
 
 say "上游训练 checkout"
-# 模拟器要读上游的 scripts/infer_policy.py、scripts/phase_recipe.py 和
-# MJCF 场景 + 网格资产（23 MB）。整个仓库 1.3 GB，所以只稀疏检出这几块。
-if [ ! -d "$RL_DIR/.git" ]; then
-    rm -rf "$RL_DIR"
-    git clone --filter=blob:none --sparse --depth 1 --branch "$RL_BRANCH" \
-        "$RL_REPO" "$RL_DIR"
-    git -C "$RL_DIR" sparse-checkout set scripts src/mjlab_microduck/robot
-fi
+# 模拟器只读上游三块：scripts/infer_policy.py、scripts/phase_recipe.py、
+# src/mjlab_microduck/robot/microduck/（MJCF 和 86 个网格资产，23 MB）。
+# 整个仓库本地 1.3 GB（大半是训练 venv），仓库本身小得多。
 if [ ! -f "$RL_DIR/scripts/infer_policy.py" ]; then
-    warn "$RL_DIR/scripts/infer_policy.py 不在 —— 渲染跑不起来"
+    rm -rf "$RL_DIR"
+    git clone --depth 1 -b "$RL_BRANCH" "$RL_REPO" "$RL_DIR"
 fi
 du -sh "$RL_DIR" | awk '{print "  上游 checkout "$1}'
 
@@ -81,8 +80,7 @@ say "目录"
 id -u www-data >/dev/null 2>&1 || useradd --system --no-create-home www-data
 mkdir -p "$POLICY_ROOT" "$CACHE_DIR"
 chown -R www-data:www-data "$CACHE_DIR"
-chmod 755 "$POLICY_ROOT" "$CACHE_DIR"
-find "$APP_DIR" -maxdepth 1 -type d -exec chmod 755 {} \;
+chmod 755 "$POLICY_ROOT" "$CACHE_DIR" "$APP_DIR"
 
 say "策略库"
 # 从 Hub 拉已发布的策略。没有 HF_TOKEN 的话 Hub 按 IP 限流，
@@ -93,28 +91,22 @@ if [ -f /etc/microduck-platform.env ]; then
 fi
 export HF_TOKEN=${HF_TOKEN:-}
 if [ -n "$HF_TOKEN" ]; then
-    ( cd "$REPO_DIR" && "$APP_DIR/.venv/bin/python" tools/sync_from_hub.py \
-        --root "$POLICY_ROOT" --owner "${HF_OWNER:-youttiao}" ) || \
-        warn "Hub 同步没成功 —— 目录里可能还是旧的"
+    ( cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" tools/sync_from_hub.py \
+        --root "$POLICY_ROOT" ) || warn "Hub 同步没成功 —— 目录里可能还是旧的"
 else
     warn "没有 HF_TOKEN —— 不从 Hub 同步策略"
 fi
 ls -1 "$POLICY_ROOT" 2>/dev/null | sed 's/^/  /' || true
 
-say "环境变量"
-if [ ! -f "$ENV_FILE" ]; then
-    cat > "$ENV_FILE" <<'EOF'
-# MuJoCo 的渲染后端。这台机器没有 GPU、没有 X：
-#   egl    —— Mesa 的 llvmpipe 软件渲染，优先用这个
-#   osmesa —— 退路（EGL 起不来时换这个）
-# 换一个之后要 systemctl restart microduck-sim
-MUJOCO_GL=egl
-EOF
-    chmod 644 "$ENV_FILE"
-fi
-
 say "systemd"
-install -m 644 "$REPO_DIR/deploy/systemd/$SERVICE" "/etc/systemd/system/$SERVICE"
+install -m 644 "$APP_DIR/deploy/systemd/$SERVICE" "/etc/systemd/system/$SERVICE"
+# Linux 上 MUJOCO_GL 不设的话默认走 GLFW —— 那条路要 X，没有 X 就直接报错。
+# 所以这里补一行（仓库里那��� unit 也应该有，但别只靠它）。
+if ! grep -q '^Environment=MUJOCO_GL=' "/etc/systemd/system/$SERVICE"; then
+    sed -i '/^Environment=PYTHONUNBUFFERED=1/i Environment=MUJOCO_GL=egl' \
+        "/etc/systemd/system/$SERVICE"
+    say "  补上了 MUJOCO_GL=egl"
+fi
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
 systemctl restart "$SERVICE"
@@ -137,28 +129,35 @@ say "模拟器好了"
 
 say "冒烟：真的渲一条"
 # 光 /healthz 不算数 —— 得真渲出一段视频才算数。
-# 用库里第一条策略（跳过 sample_*）。
-sample=$(find "$POLICY_ROOT" -mindepth 2 -maxdepth 2 -name policy.onnx -not -path '*/sample_*/*' | head -1)
+sample=$(find "$POLICY_ROOT" -mindepth 2 -maxdepth 2 -name policy.onnx | head -1)
 if [ -z "$sample" ]; then
     warn "策略库是空的 —— 没有东西可渲。渲这条路等有策略了再验。"
 else
-    folder=$(dirname "$sample")
-    name=$(basename "$folder")
     out=$CACHE_DIR/smoke.mp4
     rm -f "$out"
-    if ( cd "$APP_DIR" && sudo -u www-data env MUJOCO_GL="${MUJOCO_GL:-egl}" \
-            "$APP_DIR/.venv/bin/render-policy" "$sample" --out "$out" --print-json ) ; then
-        say "渲出来了：$out"
-        ls -la "$out" | awk '{print "  "$5" 字节"}'
-    else
-        warn "渲染失败 —— 换 OSMesa 再试一次"
-        ( cd "$APP_DIR" && sudo -u www-data env MUJOCO_GL=osmesa \
-            "$APP_DIR/.venv/bin/render-policy" "$sample" --out "$out" --print-json ) || {
-            warn "OSMesa 也不行 —— 看 MUJOCO_GL 该设成什么"
-            journalctl -u "$SERVICE" --no-pager -n 20 || true
-            exit 1
-        }
-        say "用 OSMesa 渲出来了"
+    render_ok=0
+    for gl in egl osmesa; do
+        say "用 MUJOCO_GL=$gl 渲一次"
+        if ( cd "$APP_DIR" && sudo -u www-data env MUJOCO_GL=$gl \
+                "$APP_DIR/.venv/bin/render-policy" "$sample" --out "$out" --print-json ); then
+            render_ok=1
+            say "渲出来了"
+            ls -la "$out" | awk '{print "  "$5" 字节"}'
+            break
+        fi
+        warn "MUJOCO_GL=$gl 不行"
+    done
+    if [ "$render_ok" != 1 ]; then
+        warn "EGL 和 OSMesa 都不行 —— 看日志"
+        journalctl -u "$SERVICE" --no-pager -n 30 || true
+        exit 1
+    fi
+    # 服务自己渲的时候得用同一个后端
+    if ! grep -q 'MUJOCO_GL=egl' "/etc/systemd/system/$SERVICE"; then
+        sed -i "s/^Environment=MUJOCO_GL=.*/Environment=MUJOCO_GL=osmesa/" \
+            "/etc/systemd/system/$SERVICE"
+        systemctl daemon-reload && systemctl restart "$SERVICE"
+        say "  服务改成 MUJOCO_GL=osmesa 了"
     fi
 fi
 

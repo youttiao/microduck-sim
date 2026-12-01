@@ -48,6 +48,13 @@ branch is **`develop`**:
 git clone --depth 1 -b develop https://github.com/youttiao/microduck_rl.git /opt/microduck-sim/upstream
 ```
 
+**A GL backend — `MUJOCO_GL=egl`.** The box has no GPU and no X. On Linux MuJoCo
+picks GLFW when `MUJOCO_GL` is unset, and GLFW needs a display, so the first render
+dies with a GL error. `egl` is Mesa's llvmpipe (software rendering, no GPU needed);
+`osmesa` is the fallback. The unit sets `egl`, and `deploy/setup.sh` renders one
+policy as a smoke test — if `egl` fails it retries with `osmesa` and rewrites the
+unit to match.
+
 **The policy root** — `/var/lib/microduck-policies`, filled by
 `tools/sync_from_hub.py`. It needs `HF_TOKEN`: the Hub rate-limits anonymous callers
 by IP, and an anonymous list of a few dozen repos is enough to trip it.

@@ -12,6 +12,12 @@ WorkingDirectory=/opt/microduck-sim
 # script from. Only three paths of it are needed — see deploy/README.md.
 Environment=MICRODUCK_RL=/opt/microduck-sim/upstream
 
+# The box has no GPU and no X. On Linux MuJoCo picks GLFW unless MUJOCO_GL
+# says otherwise, and GLFW needs a display — so without this line the first
+# render dies with a GL error. `egl` is Mesa's llvmpipe (software); `osmesa`
+# is the fallback, and deploy/setup.sh tries both.
+Environment=MUJOCO_GL=egl
+
 # The venv is built with uv against a standalone CPython 3.12: the pinned BAM
 # actuator declares requires-python >=3.12,<3.13 and this box has only 3.14.
 ExecStart=/opt/microduck-sim/.venv/bin/microduck-sim-serve \
