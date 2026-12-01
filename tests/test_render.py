@@ -122,3 +122,29 @@ def test_a_posture_flag_policy_gets_the_flag() -> None:
     assert policy.is_sitstand is True
     assert command["posture_flag"] == 0.0
     assert policy.command[0] == 0.0
+
+
+#: The policy set a duck ships with, if the workspace has it.
+OFFICIAL_SET = Path(__file__).resolve().parents[2] / "data" / "hf" / "microduck-policies"
+
+
+def test_a_duck_that_sits_down_has_not_fallen() -> None:
+    """A sit is low and upright; a fall is a tip over.
+
+    The old rule judged a fall by the trunk's HEIGHT, and the official sitstand
+    policy settles at 0.06 m — below the standing 0.115 m — so a duck sitting
+    perfectly upright was reported as having fallen over.
+    """
+    onnx = OFFICIAL_SET / "alpha_sitstand.onnx"
+    if not onnx.is_file():
+        pytest.skip(f"the official policy set is not at {OFFICIAL_SET}")
+
+    spec = load_spec("sitstand", onnx, None)
+    spec.install_class = "s"
+    result = render(spec, RenderOptions(duration_s=4.0, fps=5, width=160, height=120,
+                                         posture_flag=1.0))
+    meta = result.meta
+    assert meta["fell_over"] is False
+    # it really did sit — the trunk came down, and it stayed upright
+    assert meta["min_trunk_z"] < 0.09
+    assert meta["min_up_z"] > 0.5

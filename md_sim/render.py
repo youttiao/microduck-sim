@@ -41,8 +41,26 @@ DECIMATION = 4
 
 #: Where the trunk starts, and how low it has to get before we call it a fall.
 HOME_TRUNK_Z = 0.125
-FALL_Z = 0.07
 FALL_UP_Z = 0.5
+"""The trunk has tipped past this — this is what "fell over" means.
+
+The HEIGHT of the trunk is not the test. A duck that is supposed to sit is
+low (the official sitstand policy settles at 0.06 m, below the standing
+0.115 m), and a duck that reaches for the ground is lower still, and neither
+has fallen over. Measured across the official policy set and our own runs:
+
+    sprint reference   min_z 0.114   min_up_z +0.99   upright
+    sitstand, sitting min_z 0.060   min_up_z +0.99   low, upright
+    ground pick        min_z 0.087   min_up_z +0.84   leaning, upright
+    ball kick          min_z 0.111   min_up_z +1.00   upright
+    roulade            min_z 0.087   min_up_z -1.00   rolled onto its back
+    cmu43 walk         min_z 0.041   min_up_z -0.06   face-planted
+
+The up-axis separates those cleanly; the height does not.
+"""
+
+SINK_Z = 0.02
+"""The trunk below this is through the floor — physics broke, not a pose."""
 
 #: How long a run may take in wall-clock seconds before we give up on it.
 WALL_CLOCK_CAP_S = 120.0
@@ -291,18 +309,12 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
 
     frames: list[np.ndarray] = []
     min_z = HOME_TRUNK_Z
+    min_up_z = 1.0
     fell_over = False
     fell_at_step: int | None = None
     handed_back = False
     handed_back_at_phi: float | None = None
     last_phi = 0.0
-
-    # A duck that is SUPPOSED to sit is low. The official sitstand policy settles
-    # at a trunk height of about 0.06 m, which is below the height at which a
-    # standing duck counts as fallen — so for that case only the trunk's
-    # up-axis decides, and a duck that sits down upright has not fallen.
-    sitting = spec.install_class == "s" and options.posture_flag >= 0.5
-    fall_z = 0.0 if sitting else FALL_Z
 
     wall_start = time.perf_counter()
 
@@ -314,14 +326,17 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             mujoco.mj_step(model, data)
 
     def _sample() -> None:
-        nonlocal min_z, fell_over, fell_at_step
+        nonlocal min_z, min_up_z, fell_over, fell_at_step
         adr = model.jnt_qposadr[
             mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "trunk_base_freejoint")
         ]
         z = float(data.qpos[adr + 2])
         up_z = _trunk_up_z(data, policy.trunk_base_id)
         min_z = min(min_z, z)
-        if not fell_over and (z < fall_z or up_z < FALL_UP_Z):
+        min_up_z = min(min_up_z, up_z)
+        # Tipped over, or through the floor. The HEIGHT is not the test — see
+        # FALL_UP_Z: a duck that sits or reaches is low and perfectly upright.
+        if not fell_over and (up_z < FALL_UP_Z or z < SINK_Z):
             fell_over = True
             fell_at_step = len(frames)
 
@@ -383,6 +398,10 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             notes.append(f"这个步态按 {vx:.2f} m/s 的前进指令预览。")
     if spec.install_class == "s" and command.get("posture_flag"):
         notes.append("预览的是坐下（姿态标志 = 1）。")
+    if spec.chain:
+        notes.append(
+            "这条策略带 chain：真机做完之后会切回站立的策略，预览里没有那一段。"
+        )
     if fell_over:
         notes.append(
             "这只鸭子摔倒了 —— 预览如实反映了训练结果，不是渲染出错。"
@@ -408,6 +427,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         "fell_over": fell_over,
         "fell_at_frame": fell_at_step,
         "min_trunk_z": round(min_z, 4),
+        "min_up_z": round(min_up_z, 4),
         "final_trunk_z": round(final_z, 4),
         "handed_back": handed_back,
         "handed_back_at_phi": round(handed_back_at_phi, 4) if handed_back_at_phi is not None else None,

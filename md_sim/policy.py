@@ -51,6 +51,13 @@ class PolicySpec:
     duration_s: float | None = None
     scene: str = "walk"
     """`walk`, `rollers` or `ball` — which scene the policy needs."""
+    chain: bool = False
+    """The daemon hands back to the standing policy when this one ends.
+
+    The preview cannot reproduce that: the standing policy is not in the policy
+    folder. The report says so rather than showing a duck that stops in a pose
+    it would not be left in.
+    """
     name: str | None = None
     description: str = ""
     source: str = ""
@@ -332,6 +339,7 @@ def load_spec(
             slot = spec.manifest.get("slot")
             if slot == "roller":
                 spec.scene = "rollers"
+            spec.chain = bool(spec.manifest.get("chain"))
 
         env_yaml = folder / "params" / "env.yaml"
         if env_yaml.is_file():
