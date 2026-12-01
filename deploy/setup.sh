@@ -73,6 +73,14 @@ say "上游训练 checkout"
 if [ ! -f "$RL_DIR/scripts/infer_policy.py" ]; then
     rm -rf "$RL_DIR"
     git clone --depth 1 -b "$RL_BRANCH" "$RL_REPO" "$RL_DIR"
+else
+    # Keep it current. The MJCF the policies were trained against lives in this
+    # checkout, so a policy trained against a newer robot has to be previewed
+    # against the newer robot — a stale copy here shows a preview of the wrong
+    # machine. If the fetch fails (the network is not always there), the old copy
+    # stays: a stale preview beats no server.
+    git -C "$RL_DIR" fetch --depth 1 origin "$RL_BRANCH" >/dev/null 2>&1 || true
+    git -C "$RL_DIR" reset --hard "origin/$RL_BRANCH" >/dev/null 2>&1 || true
 fi
 du -sh "$RL_DIR" | awk '{print "  上游 checkout "$1}'
 
