@@ -58,6 +58,40 @@ The motion has to fill 70% of the phase, so a phase policy must be *trained* at
 `period = T / 0.7`, where `T` is the motion's own duration. Upstream's
 `scripts/phase_recipe.py` computes this; the simulator reuses it.
 
+### The three things that made every preview wrong
+
+Found by rendering a **real published policy** — upstream's own reference sprint,
+`pollen-robotics/microduck-sprint-2m-reference` — and watching the duck tip backwards
+and fall over. Each of the three is the kind of thing that looks fine until you look
+at the video, so they are worth writing down.
+
+**The observation was the raw accelerometer, not the projected gravity.**
+`PolicyInference.__init__` defaults `use_projected_gravity=False`. Every policy in this
+family is trained on the **projected gravity**, and upstream's own rehearsal passes
+`True`. The two agree at rest and diverge the moment the duck moves.
+
+**A gait was previewed at a zero command.** The velocity command defaults to zero, so
+the policy stood there — and a policy that cannot stand still falls over, which is a
+false verdict on a policy that walks fine. A gait is now driven at **0.5 m/s forward**
+(the Arena races at 0.20–1.20 m/s); `--twist` overrides it, and the report says which
+command was used and whether it was the default.
+
+**The posture flag never arrived.** A class-`s` policy is the *sitstand* network, and
+its flag rides in the twist's vx slot. It was being loaded as the walking policy, so
+`_update_command()` overwrote the flag with the velocity command and every sit/stand
+preview was a stand.
+
+A fourth thing, in the same family: **a fall is a tilt, not a height.** The old rule
+called any trunk below 0.07 m a fall, but the official sitstand policy settles at
+0.06 m — so a duck sitting perfectly upright was reported as "这只鸭子摔倒了". The
+trunk's up-axis is the test now (below 0.5 it has tipped), and the report carries
+`min_up_z` so the number is there.
+
+And because a **published report is a snapshot** — it does not refresh itself when the
+renderer is fixed — the report carries `renderer_version`: a hand-bumped number for
+"the output changed", plus the short commit when the code is a checkout. `/healthz`
+reports the same stamp, so a site can tell a stale snapshot from a fresh one.
+
 ### One correction to a sentence that is still floating around
 
 Upstream's own `microduck_rl` README used to say that only **constant-command**
