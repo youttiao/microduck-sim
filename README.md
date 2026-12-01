@@ -123,7 +123,14 @@ The website calls this across a process boundary, so these four routes are a con
 | `GET /policies.json` | every policy: id, class, periods, the phase completion point, and its notes |
 | `GET /meta/<policy_id>.json` | the render report — see below |
 | `GET /render/<policy_id>.mp4` | the preview clip: the published one if the policy has it, otherwise rendered on demand and cached on disk |
+| `GET /slow/<policy_id>.mp4` | the published clip re-encoded to read as slow motion |
 | `GET /live/<policy_id>.mjpg` | a live `multipart/x-mixed-replace` stream of the duck running |
+
+`/slow` **re-encodes, it never renders**: a 25 fps clip at 8 fps lasts the same
+seconds and moves a third as fast, so played at normal speed it reads as slow
+motion — and a gait is legible that way, because at full speed you cannot see
+where the foot lands. It costs a fraction of a second, which is what makes it
+possible on a machine that refuses to render at all.
 
 ### Two ways to answer: `RENDER_MODE`
 

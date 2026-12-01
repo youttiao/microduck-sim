@@ -29,7 +29,7 @@ from urllib.parse import unquote, urlparse
 from . import policy as policy_mod
 from .version import renderer_commit, renderer_version
 from .render import RenderOptions, render, render_stream
-from .video import jpeg_bytes, write_mp4
+from .video import jpeg_bytes, slow_motion, write_mp4
 
 #: The multipart boundary of the live stream.
 BOUNDARY = "mdframe"
@@ -68,10 +68,12 @@ class Simulator:
     """The policy root, the render cache, and the render itself."""
 
     def __init__(self, root: Path, cache_dir: Path | None = None,
-                 options: RenderOptions | None = None, render_mode: str = "on-demand"):
+                 options: RenderOptions | None = None, render_mode: str = "on-demand",
+                 slow_fps: int = 8):
         if render_mode not in RENDER_MODES:
             raise ValueError(f"render_mode must be one of {RENDER_MODES}, got {render_mode!r}")
         self.render_mode = render_mode
+        self.slow_fps = slow_fps
         self.root = Path(root).expanduser()
         self.cache_dir = Path(cache_dir or (self.root / ".sim-cache")).expanduser()
         self.options = options or RenderOptions()
@@ -188,6 +190,28 @@ class Simulator:
             if candidate.is_file():
                 return candidate
         return None
+
+    def slow_clip(self, spec: policy_mod.PolicySpec) -> tuple[Path, dict[str, Any]]:
+        """The published clip, re-encoded so that it reads as slow motion.
+
+        A 25 fps clip re-encoded at 8 fps lasts the same number of seconds but
+        moves a third as fast, so played at normal speed it is slow motion — and
+        a gait is legible that way, because at full speed you cannot see where
+        the foot lands.
+
+        It re-encodes an existing clip; it never renders. On a one-core box that
+        is the difference between a second and a minute, and it is why this can
+        exist on a machine that refuses to render at all.
+        """
+        published = self.published_clip(spec)
+        if published is None:
+            raise NoPublishedPreview(spec.policy_id)
+        stat = published.stat()
+        key = f"{spec.policy_id}-{stat.st_mtime_ns:x}-slow{self.slow_fps}"
+        out = self.cache_dir / f"{key}.mp4"
+        if not out.is_file():
+            slow_motion(published, out, fps=self.slow_fps)
+        return out, {"source": "published", "slow": True, "fps": self.slow_fps}
 
     def render_cached(self, spec: policy_mod.PolicySpec, options: RenderOptions | None = None) -> tuple[Path, dict[str, Any]]:
         """Render to mp4, reusing a cached clip when there is one."""
@@ -312,6 +336,25 @@ def _handler_factory(sim: Simulator):
                 self.wfile.write(body)
                 return
 
+            if path.startswith("/slow/") and path.endswith(".mp4"):
+                policy_id = path[len("/slow/"):-len(".mp4")]
+                spec = sim.spec(policy_id)
+                if spec is None:
+                    self._not_found(f"no policy called {policy_id!r}")
+                    return
+                try:
+                    clip, _meta = sim.slow_clip(spec)
+                except NoPublishedPreview:
+                    self._no_preview(spec)
+                    return
+                body = clip.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if path.startswith("/live/") and path.endswith(".mjpg"):
                 policy_id = path[len("/live/"):-len(".mjpg")]
                 spec = sim.spec(policy_id)
@@ -372,9 +415,10 @@ def _handler_factory(sim: Simulator):
 
 def serve(root: Path, host: str = "127.0.0.1", port: int = 8791,
           cache_dir: Path | None = None, options: RenderOptions | None = None,
-          render_mode: str = "on-demand") -> None:
+          render_mode: str = "on-demand", slow_fps: int = 8) -> None:
     """Run the service until interrupted."""
-    sim = Simulator(root, cache_dir=cache_dir, options=options, render_mode=render_mode)
+    sim = Simulator(root, cache_dir=cache_dir, options=options,
+                    render_mode=render_mode, slow_fps=slow_fps)
     sim.started_at = time.time()
     sim.refresh()
     server = ThreadingHTTPServer((host, port), _handler_factory(sim))

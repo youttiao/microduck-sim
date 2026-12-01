@@ -19,8 +19,19 @@ HOST="${MICRODUCK_HOST:-dedirock18}"
 PORT="${MICRODUCK_PORT:-}"
 
 REMOTE=/opt/microduck-sim
-NEW=/opt/microduck-sim.new
-OLD=/opt/microduck-sim.old
+# 暂存目录带 pid —— 固定名字会撞。两个部署同时跑的时候（CI 上两个推送、
+# 或者 CI 和本地同时跑），固定名字会像这样把目录搅在一起：
+#
+#   A: rm -rf app.new; cp -a repo/app app.new
+#   B: rm -rf app.new                    ← 把 A 刚拷好的删了
+#   A: mv app app.old; mv app.new app    ← app.new 已经没了
+#   B: cp -a repo/app app.new            ← app.new 进了 app/ 里面
+#
+# 站点的部署脚本那天就是这样把整站搞挂的。所以这里各自解到各自的目录，
+# 谁也踩不到谁。
+NEW=/opt/microduck-sim.new.$$
+OLD=/opt/microduck-sim.old.$$
+LOCK=/var/lock/microduck-sim-deploy.lock
 SIM_URL=https://microduck.20231114.xyz/sim
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -42,15 +53,20 @@ ssh_run() {
     fi
 }
 
-say "推代码到 $HOST:$REMOTE"
+say "推代码并安装到 $HOST:$REMOTE"
 # .venv / .cache / upstream 是服务器上的东西，别覆盖 —— venv 重装一次要好几分钟。
 # 代码先解到临时目录，再换过去，免得解一半服务就没文件了。
+#
+# 换目录和装依赖在服务器侧同一把锁里做完：只锁其中一步的话，另一个部署
+# 可以在两步之间把代码换掉，于是这一步装的是上一步的代码。
 tar czf - \
     --exclude='.git' --exclude='.venv' --exclude='.cache' --exclude='upstream' \
     --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
     --exclude='.DS_Store' --exclude='._*' \
     -C "$ROOT" . 2>/dev/null | ssh_run "$HOST" \
     "set -e
+     exec 9>$LOCK
+     flock 9
      rm -rf $NEW
      mkdir -p $NEW
      tar xzf - -C $NEW
@@ -64,11 +80,11 @@ tar czf - \
      rm -rf $OLD
      if [ -d $REMOTE ]; then mv $REMOTE $OLD; fi
      mv $NEW $REMOTE
+     echo '  代码到位'
+     bash $REMOTE/deploy/setup.sh
      rm -rf $OLD
-     echo '  代码到位'"
-
-say "服务器侧安装"
-ssh_run "$HOST" "bash $REMOTE/deploy/setup.sh"
+     # 别的部署（或者上一次崩了的）留下的暂存目录，顺手清掉
+     rm -rf /opt/microduck-sim.new.* /opt/microduck-sim.old.*"
 
 say "冒烟检查"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$SIM_URL/healthz")

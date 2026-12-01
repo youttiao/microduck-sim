@@ -140,3 +140,53 @@ def test_the_refusal_is_a_503_with_a_reason(tmp_path: Path) -> None:
     with pytest.raises(urllib.error.HTTPError) as excinfo:
         urllib.request.urlopen(f"{base}/live/p.mjpg", timeout=5)
     assert excinfo.value.code == 503
+
+
+def _real_clip(path: Path, frames: int = 20, fps: int = 25) -> None:
+    """A tiny real clip — the slow-motion route re-encodes it, so it has to be one."""
+    import numpy as np
+
+    from md_sim.video import write_mp4
+
+    write_mp4(path, [np.full((48, 64, 3), i * 10 % 255, dtype=np.uint8) for i in range(frames)],
+              fps=fps)
+
+
+def test_the_slow_clip_is_the_published_one_in_slow_motion(tmp_path: Path) -> None:
+    """Re-encode, not render.
+
+    A 25 fps clip re-encoded at 8 fps lasts the same seconds and moves a third
+    as fast, so it reads as slow motion — and a gait is legible that way. It
+    costs a fraction of a second, which is what makes it possible on a machine
+    that refuses to render at all.
+    """
+    import numpy as np
+
+    from md_sim.video import write_mp4
+
+    root = tmp_path / "p"
+    (root / "media").mkdir(parents=True)
+    (root / "policy.onnx").write_bytes(b"")
+    write_mp4(root / "media" / "preview.mp4",
+              [np.full((48, 64, 3), i * 10 % 255, dtype=np.uint8) for i in range(25)], fps=25)
+
+    # the policy root holds a folder per policy — here one folder, "p"
+    sim = Simulator(tmp_path, render_mode="published-only")
+    slow, meta = sim.slow_clip(sim.spec("p"))
+    assert slow.is_file()
+    assert meta["slow"] is True
+    assert meta["fps"] == 8
+    # it is a different file from the published one
+    assert slow.read_bytes() != (root / "media" / "preview.mp4").read_bytes()
+    # and it is cached, so the second request is free
+    first = slow.stat().st_mtime_ns
+    again, _ = sim.slow_clip(sim.spec("p"))
+    assert again == slow
+    assert again.stat().st_mtime_ns == first
+
+
+def test_the_slow_clip_refuses_when_there_is_no_published_clip(tmp_path: Path) -> None:
+    root = _root(tmp_path, with_clip=False)
+    sim = Simulator(root, render_mode="published-only")
+    with pytest.raises(NoPublishedPreview):
+        sim.slow_clip(sim.spec("p"))

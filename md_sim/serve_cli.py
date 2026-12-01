@@ -27,13 +27,15 @@ def main(argv: list[str] | None = None) -> int:
                         default=os.environ.get("RENDER_MODE", "on-demand"),
                         help="on-demand renders a policy that has no published clip; "
                              "published-only serves only what was published")
+    parser.add_argument("--slow-fps", type=int, default=8,
+                        help="the frame rate of the slow-motion clip (default 8)")
     args = parser.parse_args(argv)
 
     options = RenderOptions(
         fps=args.fps, width=args.width, height=args.height, camera=args.camera
     )
     serve(args.root, host=args.host, port=args.port, cache_dir=args.cache_dir,
-          options=options, render_mode=args.render_mode)
+          options=options, render_mode=args.render_mode, slow_fps=args.slow_fps)
     return 0
 
 

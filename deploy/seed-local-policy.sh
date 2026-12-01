@@ -63,12 +63,12 @@ ssh_run() {
 # 解到服务器上没人用得到，清掉。
 tar czf - --exclude='.DS_Store' --exclude='._*' -C "$SRC" . 2>/dev/null | ssh_run "$HOST" \
     "set -e
-     rm -rf $POLICY_ROOT/.staging
-     mkdir -p $POLICY_ROOT/.staging
-     tar xzf - -C $POLICY_ROOT/.staging
-     find $POLICY_ROOT/.staging -name '._*' -delete
+     rm -rf $POLICY_ROOT/.staging.$$
+     mkdir -p $POLICY_ROOT/.staging.$$
+     tar xzf - -C $POLICY_ROOT/.staging.$$
+     find $POLICY_ROOT/.staging.$$ -name '._*' -delete
      rm -rf $POLICY_ROOT/$NAME
-     mv $POLICY_ROOT/.staging $POLICY_ROOT/$NAME
+     mv $POLICY_ROOT/.staging.$$ $POLICY_ROOT/$NAME
      chmod -R a+rX $POLICY_ROOT/$NAME
      echo '  装好了'"
 
