@@ -66,7 +66,9 @@ tar czf - \
     -C "$ROOT" . 2>/dev/null | ssh_run "$HOST" \
     "set -e
      exec 9>$LOCK
-     flock 9
+     # 等不到锁就报错，别无限期挂着 —— 上一次部署卡住的时候，
+     # 后面的部署应该快速失败，而不是一直排队到 CI 超时。
+     flock -w 300 9 || { echo '等不到部署锁（$LOCK）—— 前面那次部署还没结束。' >&2; exit 1; }
      rm -rf $NEW
      mkdir -p $NEW
      tar xzf - -C $NEW
