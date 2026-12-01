@@ -48,6 +48,63 @@ def test_a_policy_is_required() -> None:
         main(["--out", "x.mp4"])
 
 
+def test_the_run_dir_path_honours_the_overrides(tmp_path: Path) -> None:
+    """`--run-dir` used to ignore `--period-s`, so a mistrained move previewed as
+    if it completed instead of showing itself truncated at 70%."""
+    from md_sim import cli
+    from test_policy import ENV_YAML
+
+    run = tmp_path / "run"
+    (run / "params").mkdir(parents=True)
+    (run / "policy.onnx").write_bytes(b"")
+    (run / "params" / "env.yaml").write_text(ENV_YAML, encoding="utf-8")
+
+    args = build_parser().parse_args([
+        "--run-dir", str(run), "--out", str(tmp_path / "x.mp4"),
+        "--period-s", "13.457143", "--install-class", "c", "--duration-s", "9.42",
+    ])
+    spec = cli._spec_from_run_dir(run, args)
+
+    assert spec.period_s == 13.457143      # what the robot will be configured with
+    assert spec.trained_period_s == 9.42    # what the policy was trained at
+    assert spec.install_class == "c"
+    assert spec.duration_s == 9.42
+    # 9.42 of motion in a phase that ends at 0.7 of 13.457143: the move does not fit.
+    assert spec.motion_completes_at_phi == pytest.approx(9.42 / 9.42)
+
+
+def test_a_published_policy_folder_is_read_as_a_whole(tmp_path: Path) -> None:
+    """A published policy is a FOLDER: policy.onnx + manifest.json + params/env.yaml.
+
+    The manifest carries the class and the ROBOT's period; env.yaml carries the period
+    the policy was TRAINED at. Reading the folder is what gets all three in one run.
+    """
+    from md_sim import cli
+    from test_policy import ENV_YAML
+
+    folder = tmp_path / "cmu43-walk"
+    (folder / "params").mkdir(parents=True)
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "params" / "env.yaml").write_text(ENV_YAML, encoding="utf-8")
+    (folder / "manifest.json").write_text(json.dumps({
+        "schema_version": 2,
+        "kind": "episodic",
+        "duration_s": 9.42,
+        "command": {"encoding": "phase", "period_s": 13.457143, "end_phase": 0.7},
+        "eval": {"install_class": "c"},
+    }), encoding="utf-8")
+
+    args = build_parser().parse_args(["--onnx", str(folder / "policy.onnx"), "--out", "x.mp4"])
+    spec = cli._spec_from_onnx(folder / "policy.onnx", args)
+
+    assert spec.policy_id == "cmu43-walk"   # the folder's name, not the file's stem
+    assert spec.install_class == "c"
+    assert spec.period_s == 13.457143
+    assert spec.trained_period_s == 9.42
+    assert spec.duration_s == 9.42
+    assert spec.motion_completes_at_phi == pytest.approx(1.0)
+
+
 def test_the_report_carries_the_three_things_a_publisher_needs(tmp_path: Path, monkeypatch) -> None:
     """The mp4 path, the install class, and — for a class-c policy — the period and duration."""
     from md_sim import cli

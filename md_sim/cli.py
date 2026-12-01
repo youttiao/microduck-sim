@@ -36,18 +36,14 @@ _ENCODING_TO_CLASS = {
 }
 
 
-def _spec_from_run_dir(run_dir: Path, args: argparse.Namespace) -> PolicySpec:
-    onnx_candidates = sorted(run_dir.glob("*.onnx"))
-    if not onnx_candidates:
-        raise SystemExit(f"no .onnx in {run_dir}")
-    # The newest export is the one the run finished with.
-    onnx = max(onnx_candidates, key=lambda p: p.stat().st_mtime)
-    return load_spec(run_dir.name, onnx, run_dir, task_id=args.task_id)
+def _apply_overrides(spec: PolicySpec, args: argparse.Namespace) -> PolicySpec:
+    """The caller's numbers win over what the policy's own files say.
 
-
-def _spec_from_onnx(path: Path, args: argparse.Namespace) -> PolicySpec:
-    folder = path.parent if (path.parent / "manifest.json").is_file() else None
-    spec = load_spec(path.stem, path, folder, task_id=args.task_id)
+    Applied on BOTH paths. It used to be applied only to `--onnx`, which meant a
+    `--run-dir` render always previewed at the period the policy was TRAINED at —
+    and so showed a mistrained move as if it completed, instead of showing it
+    truncated at 70% the way the robot will.
+    """
     if args.install_class:
         spec.install_class = args.install_class.lower()
     elif args.encoding:
@@ -59,6 +55,29 @@ def _spec_from_onnx(path: Path, args: argparse.Namespace) -> PolicySpec:
     if args.scene:
         spec.scene = args.scene
     return spec
+
+
+def _spec_from_run_dir(run_dir: Path, args: argparse.Namespace) -> PolicySpec:
+    onnx_candidates = sorted(run_dir.glob("*.onnx"))
+    if not onnx_candidates:
+        raise SystemExit(f"no .onnx in {run_dir}")
+    # The newest export is the one the run finished with.
+    onnx = max(onnx_candidates, key=lambda p: p.stat().st_mtime)
+    spec = load_spec(run_dir.name, onnx, run_dir, task_id=args.task_id)
+    return _apply_overrides(spec, args)
+
+
+def _spec_from_onnx(path: Path, args: argparse.Namespace) -> PolicySpec:
+    # A published policy is a FOLDER: policy.onnx + manifest.json + (when it came
+    # from a run) params/env.yaml. The manifest carries the class and the period
+    # the ROBOT will be configured with; env.yaml carries the period the policy was
+    # TRAINED at. Reading the folder is what gets all three numbers into one run.
+    folder = path.parent if (path.parent / "manifest.json").is_file() else None
+    # The canonical repo layout names the network policy.onnx, so the folder is the
+    # better name for the policy than the file's stem.
+    policy_id = folder.name if folder is not None and path.stem == "policy" else path.stem
+    spec = load_spec(policy_id, path, folder, task_id=args.task_id)
+    return _apply_overrides(spec, args)
 
 
 def build_parser() -> argparse.ArgumentParser:
