@@ -101,11 +101,17 @@ ls -1 "$POLICY_ROOT" 2>/dev/null | sed 's/^/  /' || true
 say "systemd"
 install -m 644 "$APP_DIR/deploy/systemd/$SERVICE" "/etc/systemd/system/$SERVICE"
 # Linux 上 MUJOCO_GL 不设的话默认走 GLFW —— 那条路要 X，没有 X 就直接报错。
-# 所以这里补一行（仓库里那��� unit 也应该有，但别只靠它）。
+# 所以这里补一行（仓库里那个 unit 也应该有，但别只靠它）。
+#
+# 默认值是 osmesa 不是 egl：EGL 在这台机器上能加载，但
+# eglGetProcAddress('eglQueryDevicesEXT') 返回 null —— MuJoCo 的 EGL
+# context 要一个真的 GPU 设备（EGL_PLATFORM_DEVICE_EXT），这台没有 GPU。
+# 它会在起服务时抛 "AttributeError: 'NoneType' object has no attribute
+# 'glGetError'"，然后 Restart=always 把它变成一个每 3 秒一轮的崩溃循环。
 if ! grep -q '^Environment=MUJOCO_GL=' "/etc/systemd/system/$SERVICE"; then
-    sed -i '/^Environment=PYTHONUNBUFFERED=1/i Environment=MUJOCO_GL=egl' \
+    sed -i '/^Environment=PYTHONUNBUFFERED=1/i Environment=MUJOCO_GL=osmesa' \
         "/etc/systemd/system/$SERVICE"
-    say "  补上了 MUJOCO_GL=egl"
+    say "  补上了 MUJOCO_GL=osmesa"
 fi
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
@@ -136,11 +142,14 @@ else
     out=$CACHE_DIR/smoke.mp4
     rm -f "$out"
     render_ok=0
-    for gl in egl osmesa; do
+    used_gl=""
+    # osmesa 在前：软件光栅化，不需要 GPU。egl 在后（要真设备，这台没有）。
+    for gl in osmesa egl; do
         say "用 MUJOCO_GL=$gl 渲一次"
         if ( cd "$APP_DIR" && sudo -u www-data env MUJOCO_GL=$gl \
                 "$APP_DIR/.venv/bin/render-policy" "$sample" --out "$out" --print-json ); then
             render_ok=1
+            used_gl=$gl
             say "渲出来了"
             ls -la "$out" | awk '{print "  "$5" 字节"}'
             break
@@ -148,16 +157,16 @@ else
         warn "MUJOCO_GL=$gl 不行"
     done
     if [ "$render_ok" != 1 ]; then
-        warn "EGL 和 OSMesa 都不行 —— 看日志"
+        warn "OSMesa 和 EGL 都不行 —— 看日志"
         journalctl -u "$SERVICE" --no-pager -n 30 || true
         exit 1
     fi
     # 服务自己渲的时候得用同一个后端
-    if ! grep -q 'MUJOCO_GL=egl' "/etc/systemd/system/$SERVICE"; then
-        sed -i "s/^Environment=MUJOCO_GL=.*/Environment=MUJOCO_GL=osmesa/" \
+    if ! grep -q "MUJOCO_GL=$used_gl" "/etc/systemd/system/$SERVICE"; then
+        sed -i "s/^Environment=MUJOCO_GL=.*/Environment=MUJOCO_GL=$used_gl/" \
             "/etc/systemd/system/$SERVICE"
         systemctl daemon-reload && systemctl restart "$SERVICE"
-        say "  服务改成 MUJOCO_GL=osmesa 了"
+        say "  服务改成 MUJOCO_GL=$used_gl 了"
     fi
 fi
 

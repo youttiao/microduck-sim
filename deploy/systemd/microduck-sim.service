@@ -2,6 +2,12 @@
 Description=MicroDuck 策略模拟器
 After=network.target
 
+# 别让服务变成崩溃循环。这台机器只有 1 vCPU：一个起不来的服务每 3 秒
+# 重启一次，会一直占着 CPU，而真正需要 CPU 的网站反而抢不到。
+# 五分钟里试五次还不行，就停手等人来看 —— 部署脚本会重新拉起它。
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
 [Service]
 Type=simple
 User=www-data
@@ -14,9 +20,17 @@ Environment=MICRODUCK_RL=/opt/microduck-sim/upstream
 
 # The box has no GPU and no X. On Linux MuJoCo picks GLFW unless MUJOCO_GL
 # says otherwise, and GLFW needs a display — so without this line the first
-# render dies with a GL error. `egl` is Mesa's llvmpipe (software); `osmesa`
-# is the fallback, and deploy/setup.sh tries both.
-Environment=MUJOCO_GL=egl
+# render dies with a GL error.
+#
+# `osmesa`, not `egl`: on this box EGL loads but `eglGetProcAddress` returns
+# null for `glGetError`, and MuJoCo's EGL context dies on it with
+# "AttributeError: 'NoneType' object has no attribute 'glGetError'".
+# OSMesa (Mesa's software rasteriser) imports and renders cleanly.
+#
+# The cost of software rendering: about 2.7 s a frame at 480x360. A preview
+# is therefore rendered on the TRAINING box and published, not here — see
+# deploy/README.md.
+Environment=MUJOCO_GL=osmesa
 
 # The venv is built with uv against a standalone CPython 3.12: the pinned BAM
 # actuator declares requires-python >=3.12,<3.13 and this box has only 3.14.
@@ -27,7 +41,11 @@ ExecStart=/opt/microduck-sim/.venv/bin/microduck-sim-serve \
 
 Environment=PYTHONUNBUFFERED=1
 Restart=always
-RestartSec=3
+RestartSec=10
+# 这台机器 2 GB 内存，网站也要用。给模拟器封个顶，
+# 免得它渲染的时候把网站饿死。
+MemoryHigh=600M
+MemoryMax=900M
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
