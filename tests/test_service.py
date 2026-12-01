@@ -213,11 +213,15 @@ def test_the_server_survives_a_client_that_hangs_up(tmp_path: Path) -> None:
         except Exception:
             time.sleep(0.1)
 
-    # ask for the clip and hang up after the first chunk
+    # ask for the clip and hang up after the first chunk, hard
     with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
         sock.sendall(b"GET /render/p.mp4 HTTP/1.1\r\nHost: x\r\n\r\n")
         sock.recv(64)
-    time.sleep(0.3)
+        # a reset, not a clean close: this is what a browser that gives up on
+        # a video looks like to the server
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                        __import__("struct").pack("ii", 1, 0))
+    time.sleep(0.5)
 
     # and the next request is still answered
     health = json.loads(urllib.request.urlopen(f"{base}/healthz", timeout=5).read())

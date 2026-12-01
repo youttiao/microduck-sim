@@ -18,6 +18,7 @@ every browser renders `multipart/x-mixed-replace` natively.
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from dataclasses import asdict
@@ -244,6 +245,24 @@ class Simulator:
         return mp4, meta
 
 
+class _Server(ThreadingHTTPServer):
+    """A server that does not shout about clients that hang up.
+
+    A browser that closes a video tab, or a probe that stops at the first
+    chunk to see whether there is a file there, resets the connection — and the
+    default handler prints a traceback for every one of them, which fills the
+    journal with noise about something entirely routine.
+    """
+
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def _handler_factory(sim: Simulator):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -428,8 +447,7 @@ def serve(root: Path, host: str = "127.0.0.1", port: int = 8791,
                     render_mode=render_mode, slow_fps=slow_fps)
     sim.started_at = time.time()
     sim.refresh()
-    server = ThreadingHTTPServer((host, port), _handler_factory(sim))
-    server.daemon_threads = True
+    server = _Server((host, port), _handler_factory(sim))
     print(f"microduck-sim on http://{host}:{port} — {len(sim.policies())} policies under {root}")
     try:
         server.serve_forever()
