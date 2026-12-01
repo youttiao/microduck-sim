@@ -1,0 +1,34 @@
+[Unit]
+Description=MicroDuck 策略模拟器
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/microduck-sim
+
+# The upstream checkout the simulator reads its MJCF assets and its inference
+# script from. Only three paths of it are needed — see deploy/README.md.
+Environment=MICRODUCK_RL=/opt/microduck-sim/upstream
+
+# The venv is built with uv against a standalone CPython 3.12: the pinned BAM
+# actuator declares requires-python >=3.12,<3.13 and this box has only 3.14.
+ExecStart=/opt/microduck-sim/.venv/bin/microduck-sim-serve \
+    --root /var/lib/microduck-policies \
+    --host 127.0.0.1 --port 8791 \
+    --cache-dir /opt/microduck-sim/.cache
+
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/microduck-sim/.cache
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

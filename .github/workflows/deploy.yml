@@ -1,0 +1,53 @@
+name: 部署到 dedirock18
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 同时来两个推送时排队，别把服务器上的文件搅在一起
+concurrency:
+  group: microduck-sim-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: 同步到 VPS 并重启模拟器
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 准备 SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST || '107.172.105.116' }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '2222' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          install -m 644 .github/known_hosts ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host microduck-sim-deploy
+            HostName $VPS_HOST
+            Port $VPS_PORT
+            User root
+            IdentityFile $HOME/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+          EOF
+          chmod 600 ~/.ssh/config
+          ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null
+          ssh microduck-sim-deploy 'echo SSH-OK'
+
+      - name: 部署
+        env:
+          MICRODUCK_HOST: microduck-sim-deploy
+        run: ./deploy/deploy.sh
