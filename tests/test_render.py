@@ -57,3 +57,68 @@ def test_renders_a_policy_and_reports_honestly() -> None:
     assert meta["min_trunk_z"] <= 0.125
     # The observation is 61-D for every MicroDuck policy; a wrong one would raise.
     assert meta["period_used_s"] in (None,) or meta["period_used_s"] > 0
+
+
+def _policy_and_command(spec):
+    """Build the session the way the renderer does, without stepping the physics."""
+    from md_sim.render import _build_model, _build_policy
+
+    ip = upstream.infer_policy()
+    model, data, bam_ctrl = _build_model(spec)
+    return _build_policy(spec, RenderOptions(), ip, model, data, bam_ctrl)
+
+
+def test_the_observation_uses_the_projected_gravity() -> None:
+    """The upstream constructor defaults to the RAW accelerometer; every policy in
+    this family was trained on the PROJECTED gravity, and upstream's own rehearsal
+    passes `use_projected_gravity=True`.
+
+    The two agree at rest and diverge the moment the duck moves, which showed up
+    as a duck that tipped over in every preview — including upstream's own
+    reference sprint policy.
+    """
+    run = _smoke_run()
+    if run is None:
+        pytest.skip("no training run with an exported ONNX")
+
+    onnx = max(run.glob("*.onnx"), key=lambda p: p.stat().st_mtime)
+    spec = load_spec(run.name, onnx, run)
+
+    policy, _command = _policy_and_command(spec)
+    assert policy.use_projected_gravity is True
+
+
+def test_a_gait_is_previewed_with_a_command() -> None:
+    """A gait driven at zero does not walk, it stands there — and a policy that
+    cannot stand still falls over, which would be a false verdict on a policy
+    that walks fine. The Arena races at 0.20 - 1.20 m/s, so 0.5 is inside the
+    range every gait was trained for."""
+    run = _smoke_run()
+    if run is None:
+        pytest.skip("no training run with an exported ONNX")
+
+    onnx = max(run.glob("*.onnx"), key=lambda p: p.stat().st_mtime)
+    spec = load_spec(run.name, onnx, run)
+    spec.install_class = "b"
+
+    _policy, command = _policy_and_command(spec)
+    assert command["twist"] == [0.5, 0.0, 0.0]
+    assert command["twist_is_default"] is True
+
+
+def test_a_posture_flag_policy_gets_the_flag() -> None:
+    """The posture flag rides in the twist's vx slot, and the sitstand network is
+    the only one that reads it. Loaded as the walking policy the flag never
+    arrives, and the duck is always previewed standing."""
+    run = _smoke_run()
+    if run is None:
+        pytest.skip("no training run with an exported ONNX")
+
+    onnx = max(run.glob("*.onnx"), key=lambda p: p.stat().st_mtime)
+    spec = load_spec(run.name, onnx, run)
+    spec.install_class = "s"
+
+    policy, command = _policy_and_command(spec)
+    assert policy.is_sitstand is True
+    assert command["posture_flag"] == 0.0
+    assert policy.command[0] == 0.0
