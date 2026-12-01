@@ -28,6 +28,13 @@ POLICY_ROOT=/var/lib/microduck-policies
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m错误:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# 额外传给 ssh 的选项 —— 中转机用得到：
+#
+#   MICRODUCK_SSH_OPTS="-J rack9gb"
+#
+# 不给就是直连。
+SSH_OPTS="${MICRODUCK_SSH_OPTS:-}"
+
 [ $# -ge 1 ] || die "用法：$0 <publish 目录> [策略名]"
 SRC="$1"
 [ -d "$SRC" ] || die "目录不存在：$SRC"
@@ -45,9 +52,9 @@ NAME="${NAME#publish-}"
 say "装 $NAME 到 $HOST:$POLICY_ROOT/$NAME"
 ssh_run() {
     if [ -n "$PORT" ]; then
-        ssh -p "$PORT" "$@"
+        ssh $SSH_OPTS -p "$PORT" "$@"
     else
-        ssh "$@"
+        ssh $SSH_OPTS "$@"
     fi
 }
 

@@ -26,11 +26,19 @@ SIM_URL=https://microduck.20231114.xyz/sim
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m警告:\033[0m %s\n' "$*" >&2; }
 
+# 额外传给 ssh 的选项。本机要是直连不上这台机器（网络封了、或者中间有
+# 台机器能连），就走中转：
+#
+#   MICRODUCK_SSH_OPTS="-J rack9gb"
+#
+# 不给就是直连 —— CI 里也是直连，那边的 IP 没被封。
+SSH_OPTS="${MICRODUCK_SSH_OPTS:-}"
+
 ssh_run() {
     if [ -n "$PORT" ]; then
-        ssh -p "$PORT" "$@"
+        ssh $SSH_OPTS -p "$PORT" "$@"
     else
-        ssh "$@"
+        ssh $SSH_OPTS "$@"
     fi
 }
 
