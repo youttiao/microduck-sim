@@ -341,6 +341,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             fell_at_step = len(frames)
 
     step = 0
+    truncated = False
     for step in range(run_steps):
         if spec.is_phase:
             was_running = policy.ground_pick_mode
@@ -366,6 +367,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             frames.append(renderer.render().copy())
             _sample()
         if time.perf_counter() - wall_start > options.max_wall_s:
+            truncated = True
             break
 
     # Let the duck settle with the motors holding their last target.
@@ -375,6 +377,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             renderer.update_scene(data, camera=cam)
             frames.append(renderer.render().copy())
         if time.perf_counter() - wall_start > options.max_wall_s:
+            truncated = True
             break
 
     wall = time.perf_counter() - wall_start
@@ -398,6 +401,12 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             notes.append(f"这个步态按 {vx:.2f} m/s 的前进指令预览。")
     if spec.install_class == "s" and command.get("posture_flag"):
         notes.append("预览的是坐下（姿态标志 = 1）。")
+    if truncated:
+        notes.append(
+            f"这台机器太慢，预览在 {options.max_wall_s:.0f} 秒的时间上限处被截断了"
+            f"（只跑了 {duck_time:.1f} 秒的鸭子时间，完整的是 {duration:.1f} 秒）—— "
+            f"这是机器慢，不是渲染出错。"
+        )
     if spec.chain:
         notes.append(
             "这条策略带 chain：真机做完之后会切回站立的策略，预览里没有那一段。"
@@ -441,6 +450,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         "end_phase": END_PHASE,
         "scene": spec.scene,
         "command": command,
+        "truncated": truncated,
         "notes": notes,
     }
     return RenderResult(frames=frames, meta=meta)
