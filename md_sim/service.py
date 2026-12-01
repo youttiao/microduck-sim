@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from . import policy as policy_mod
+from .version import renderer_stamp
 from .render import RenderOptions, render, render_stream
 from .video import jpeg_bytes, write_mp4
 
@@ -186,6 +187,10 @@ def _handler_factory(sim: Simulator):
                 self._json({
                     "ok": True,
                     "service": "microduck-sim",
+                    # Which renderer this service is running. A published report
+                    # carries the stamp of the renderer that made it, so the site
+                    # can tell a stale snapshot from a fresh one.
+                    "renderer_version": renderer_stamp(),
                     "policy_root": str(sim.root),
                     "policies": len(sim.policies()),
                     "uptime_s": round(time.time() - sim.started_at, 1),

@@ -182,3 +182,4 @@ def test_the_training_config_beats_the_manifests_render_report(tmp_path: Path) -
 
     spec = load_spec("p", folder / "policy.onnx", folder)
     assert spec.trained_period_s == 9.42
+

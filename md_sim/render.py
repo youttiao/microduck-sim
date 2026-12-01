@@ -35,6 +35,7 @@ import numpy as np
 
 from . import upstream
 from .policy import END_PHASE, PolicySpec
+from .version import renderer_stamp
 
 #: The control loop's decimation. mjlab trains at 50 Hz with a 0.002 s timestep.
 DECIMATION = 4
@@ -451,6 +452,9 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         "scene": spec.scene,
         "command": command,
         "truncated": truncated,
+        # Which renderer made this report. A published report is a snapshot and
+        # does not refresh itself when the renderer is fixed.
+        "renderer_version": renderer_stamp(),
         "notes": notes,
     }
     return RenderResult(frames=frames, meta=meta)

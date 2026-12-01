@@ -57,6 +57,24 @@ def test_renders_a_policy_and_reports_honestly() -> None:
     assert meta["min_trunk_z"] <= 0.125
     # The observation is 61-D for every MicroDuck policy; a wrong one would raise.
     assert meta["period_used_s"] in (None,) or meta["period_used_s"] > 0
+    # A published report is a snapshot and does not refresh itself when the
+    # renderer is fixed, so it says which renderer made it.
+    assert meta["renderer_version"]
+
+
+def test_the_report_stamps_the_renderer() -> None:
+    """Which renderer produced a report.
+
+    The 2026-12-01 gravity fix is the case in point: every report published
+    before it describes a duck that fell over, and nothing in the report said
+    so. The site needs to be able to tell a stale snapshot from a fresh one.
+    """
+    from md_sim.version import RENDERER_VERSION, renderer_stamp
+
+    stamp = renderer_stamp()
+    assert stamp.startswith(RENDERER_VERSION)
+    # a checkout carries its commit; a tarball falls back to the version alone
+    assert stamp == RENDERER_VERSION or "@" in stamp
 
 
 def _policy_and_command(spec):
