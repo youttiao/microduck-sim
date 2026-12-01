@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from . import policy as policy_mod
-from .version import renderer_stamp
+from .version import renderer_commit, renderer_version
 from .render import RenderOptions, render, render_stream
 from .video import jpeg_bytes, write_mp4
 
@@ -188,9 +188,13 @@ def _handler_factory(sim: Simulator):
                     "ok": True,
                     "service": "microduck-sim",
                     # Which renderer this service is running. A published report
-                    # carries the stamp of the renderer that made it, so the site
-                    # can tell a stale snapshot from a fresh one.
-                    "renderer_version": renderer_stamp(),
+                    # carries the version of the renderer that made it, so the site
+                    # can tell a stale snapshot from a fresh one. The version
+                    # reads the same wherever the code runs — the server has no
+                    # `.git`, so a stamp carrying the commit would differ from the
+                    # training box's for the same renderer.
+                    "renderer_version": renderer_version(),
+                    "renderer_commit": renderer_commit(),
                     "policy_root": str(sim.root),
                     "policies": len(sim.policies()),
                     "uptime_s": round(time.time() - sim.started_at, 1),

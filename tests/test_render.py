@@ -69,12 +69,32 @@ def test_the_report_stamps_the_renderer() -> None:
     before it describes a duck that fell over, and nothing in the report said
     so. The site needs to be able to tell a stale snapshot from a fresh one.
     """
-    from md_sim.version import RENDERER_VERSION, renderer_stamp
+    from md_sim.version import RENDERER_VERSION, renderer_commit, renderer_version
 
-    stamp = renderer_stamp()
-    assert stamp.startswith(RENDERER_VERSION)
-    # a checkout carries its commit; a tarball falls back to the version alone
-    assert stamp == RENDERER_VERSION or "@" in stamp
+    assert renderer_version() == RENDERER_VERSION
+    # a checkout carries its commit; a tarball has none
+    commit = renderer_commit()
+    assert commit is None or (len(commit) >= 7 and "\n" not in commit)
+
+
+def test_the_version_is_the_same_wherever_the_code_runs(monkeypatch) -> None:
+    """The server gets a tarball and has no `.git`; the training box is a checkout.
+
+    A stamp that carried the commit would read `2` on the server and `2@42f4768`
+    on the training box — the same renderer, two strings — and a site comparing
+    the whole string would call every published snapshot stale and re-render in
+    a loop. So the version is plain, and the commit is a separate key.
+    """
+    from md_sim import version
+
+    monkeypatch.setattr(version, "_commit", lambda: "42f4768")
+    with_commit = version.renderer_version()
+    # the build is still identified, just not through the version
+    assert version.renderer_stamp().endswith("@42f4768")
+
+    monkeypatch.setattr(version, "_commit", lambda: None)
+    assert version.renderer_version() == with_commit
+    assert version.renderer_commit() is None
 
 
 def _policy_and_command(spec):

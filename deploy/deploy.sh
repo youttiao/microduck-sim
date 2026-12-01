@@ -48,7 +48,7 @@ say "推代码到 $HOST:$REMOTE"
 tar czf - \
     --exclude='.git' --exclude='.venv' --exclude='.cache' --exclude='upstream' \
     --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
-    --exclude='.DS_Store' \
+    --exclude='.DS_Store' --exclude='._*' \
     -C "$ROOT" . 2>/dev/null | ssh_run "$HOST" \
     "set -e
      rm -rf $NEW

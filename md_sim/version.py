@@ -18,11 +18,32 @@ from pathlib import Path
 #: Bumped by hand whenever the renderer's OUTPUT changes — what the policy is
 #: fed, what counts as a fall, what the report says. The commit says which code
 #: produced it; this says whether two reports can be compared at all.
-RENDERER_VERSION = "1"
+RENDERER_VERSION = "2"
+
+
+def renderer_version() -> str:
+    """The renderer's version — the part two reports can be compared by.
+
+    Deliberately plain, and deliberately the same wherever the code runs: the
+    server gets a tarball and has no `.git`, so a stamp that carried the commit
+    would read `"2"` there and `"2@42f4768"` on the training box. The same
+    renderer, two strings — and a site comparing the whole string would call
+    every published snapshot stale and re-render in a loop.
+    """
+    return RENDERER_VERSION
+
+
+def renderer_commit() -> str | None:
+    """The short commit of the checkout this package sits in, if there is one.
+
+    A fingerprint of the exact build, not a version: use it to answer "which
+    build made this?", never "is this current?".
+    """
+    return _commit()
 
 
 def renderer_stamp() -> str:
-    """The renderer's version, and its commit when one can be found."""
+    """Version and commit together, for a human reading a log."""
     commit = _commit()
     return f"{RENDERER_VERSION}" if not commit else f"{RENDERER_VERSION}@{commit}"
 

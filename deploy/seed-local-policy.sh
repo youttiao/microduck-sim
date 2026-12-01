@@ -59,11 +59,14 @@ ssh_run() {
 }
 
 # 先解到临时名字再改名 —— 半路失败不会在策略库里留个半截目录
-tar czf - -C "$SRC" . 2>/dev/null | ssh_run "$HOST" \
+# `._*` 是 macOS 的 AppleDouble 残留（tar 从 Mac 上打过来会带上），
+# 解到服务器上没人用得到，清掉。
+tar czf - --exclude='.DS_Store' --exclude='._*' -C "$SRC" . 2>/dev/null | ssh_run "$HOST" \
     "set -e
      rm -rf $POLICY_ROOT/.staging
      mkdir -p $POLICY_ROOT/.staging
      tar xzf - -C $POLICY_ROOT/.staging
+     find $POLICY_ROOT/.staging -name '._*' -delete
      rm -rf $POLICY_ROOT/$NAME
      mv $POLICY_ROOT/.staging $POLICY_ROOT/$NAME
      chmod -R a+rX $POLICY_ROOT/$NAME
