@@ -226,3 +226,60 @@ def test_the_server_survives_a_client_that_hangs_up(tmp_path: Path) -> None:
     # and the next request is still answered
     health = json.loads(urllib.request.urlopen(f"{base}/healthz", timeout=5).read())
     assert health["ok"] is True
+
+
+def test_a_head_says_whether_there_is_a_clip_without_sending_one(tmp_path: Path) -> None:
+    """A HEAD is a GET without the body: the same status, the same length, nothing else.
+
+    The site asks "is there a clip here?" before it puts a player on the page.
+    Before this existed the answer came from opening a GET and hanging up after
+    the first chunk — the body had to start arriving before the server would
+    say yes, which is a race the site should not have to win.
+    """
+    root = _root(tmp_path, with_clip=True)
+    port = _free_port()
+    threading.Thread(
+        target=serve,
+        args=(root,),
+        kwargs={"host": "127.0.0.1", "port": port, "render_mode": "published-only"},
+        daemon=True,
+    ).start()
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(f"{base}/healthz", timeout=2).read()
+            break
+        except Exception:
+            time.sleep(0.1)
+
+    request = urllib.request.Request(f"{base}/render/p.mp4", method="HEAD")
+    with urllib.request.urlopen(request, timeout=5) as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == "video/mp4"
+        length = int(resp.headers["Content-Length"])
+        assert length == len((root / "p" / "media" / "preview.mp4").read_bytes())
+        assert resp.read() == b""
+
+    # a policy with no published clip still says so, with the reason
+    empty = tmp_path / "empty"
+    folder = empty / "p"
+    folder.mkdir(parents=True)
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "manifest.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
+    port2 = _free_port()
+    threading.Thread(
+        target=serve,
+        args=(empty,),
+        kwargs={"host": "127.0.0.1", "port": port2, "render_mode": "published-only"},
+        daemon=True,
+    ).start()
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port2}/healthz", timeout=2).read()
+            break
+        except Exception:
+            time.sleep(0.1)
+    request = urllib.request.Request(f"http://127.0.0.1:{port2}/render/p.mp4", method="HEAD")
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        urllib.request.urlopen(request, timeout=5)
+    assert excinfo.value.code == 503

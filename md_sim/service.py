@@ -268,6 +268,10 @@ def _handler_factory(sim: Simulator):
         protocol_version = "HTTP/1.1"
         server_version = "microduck-sim"
 
+        # Whether this request should get a body. Set per request by _route;
+        # the default is for any path that answers without going through it.
+        _with_body = True
+
         def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
             # The default logger writes to stderr on every request; the service runs
             # under systemd and that is noise.
@@ -287,6 +291,8 @@ def _handler_factory(sim: Simulator):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            if not self._with_body:
+                return
             try:
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
@@ -298,6 +304,8 @@ def _handler_factory(sim: Simulator):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            if not self._with_body:
+                return
             self.wfile.write(body)
 
         def _not_found(self, message: str) -> None:
@@ -306,6 +314,22 @@ def _handler_factory(sim: Simulator):
         # -- routes ----------------------------------------------------------------
 
         def do_GET(self) -> None:  # noqa: N802
+            self._route(with_body=True)
+
+        def do_HEAD(self) -> None:  # noqa: N802
+            # A HEAD is a GET without the body: the same status and the same
+            # Content-Length, nothing after the headers.
+            #
+            # The site asks "is there a clip here?" before it puts a player on
+            # the page. Before this existed, the answer came from opening a
+            # GET and hanging up after the first chunk — the body had to start
+            # arriving before the server would say yes. A HEAD says it outright.
+            self._route(with_body=False)
+
+        def _route(self, with_body: bool) -> None:
+            # Set per request: the handler instance is per connection, and a
+            # keep-alive connection serves many requests in a row.
+            self._with_body = with_body
             path = unquote(urlparse(self.path).path)
 
             if path == "/healthz":
@@ -422,6 +446,10 @@ def _handler_factory(sim: Simulator):
             self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={BOUNDARY}")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            if not self._with_body:
+                # A HEAD on a stream: the headers say there is one. Streaming a
+                # body anyway would hang the client until the first frame.
+                return
             try:
                 for frame in render_stream(spec, sim.options, realtime=True):
                     payload = jpeg_bytes(frame)
