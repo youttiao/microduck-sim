@@ -80,7 +80,7 @@ tar czf - \
      exec 9>$LOCK
      # 等不到锁就报错，别无限期挂着 —— 上一次部署卡住的时候，
      # 后面的部署应该快速失败，而不是一直排队到 CI 超时。
-     flock -w 300 9 || { echo '等不到部署锁（$LOCK）—— 前面那次部署还没结束。' >&2; exit 1; }
+     flock -w 300 9 || { echo '等不到部署锁（${LOCK}）—— 前面那次部署还没结束。' >&2; exit 1; }
      rm -rf $NEW
      mkdir -p $NEW
      tar xzf - -C $NEW
@@ -102,7 +102,7 @@ tar czf - \
 
 say "冒烟检查"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$SIM_URL/healthz")
-[ "$code" = 200 ] || { echo "经 nginx 的 healthz 返回 $code，应为 200"; exit 1; }
+[ "$code" = 200 ] || { echo "经 nginx 的 healthz 返回 ${code}，应为 200"; exit 1; }
 echo "  ✓ $SIM_URL/healthz 200"
 
 printf '\033[1;32m✓\033[0m 模拟器已上线（nginx 上的 /sim/）\n'
