@@ -35,6 +35,14 @@ die() { printf '\033[1;31m错误:\033[0m %s\n' "$*" >&2; exit 1; }
 # 不给就是直连。
 SSH_OPTS="${MICRODUCK_SSH_OPTS:-}"
 
+# 只递一把钥匙 —— 理由见 deploy.sh 里同一段话。递多了会被服务器掐掉
+# （"Too many authentication failures"），还会把来源 IP 关进 fail2ban。
+SSH_IDENTITY="${MICRODUCK_SSH_IDENTITY:-$HOME/.ssh/id_ed25519}"
+SSH_KEY_OPTS=""
+if [ -f "$SSH_IDENTITY" ]; then
+    SSH_KEY_OPTS="-o IdentitiesOnly=yes -i $SSH_IDENTITY"
+fi
+
 [ $# -ge 1 ] || die "用法：$0 <publish 目录> [策略名]"
 SRC="$1"
 [ -d "$SRC" ] || die "目录不存在：$SRC"
@@ -52,9 +60,9 @@ NAME="${NAME#publish-}"
 say "装 $NAME 到 $HOST:$POLICY_ROOT/$NAME"
 ssh_run() {
     if [ -n "$PORT" ]; then
-        ssh $SSH_OPTS -p "$PORT" "$@"
+        ssh $SSH_OPTS $SSH_KEY_OPTS -p "$PORT" "$@"
     else
-        ssh $SSH_OPTS "$@"
+        ssh $SSH_OPTS $SSH_KEY_OPTS "$@"
     fi
 }
 

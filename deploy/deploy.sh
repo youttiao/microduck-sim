@@ -45,11 +45,23 @@ warn() { printf '\033[1;33m警告:\033[0m %s\n' "$*" >&2; }
 # 不给就是直连 —— CI 里也是直连，那边的 IP 没被封。
 SSH_OPTS="${MICRODUCK_SSH_OPTS:-}"
 
+# ssh 会把 agent 里的每一把钥匙都递上去，服务器只认一把。agent 里钥匙够多
+# （MaxAuthTries 默认 6 把）的时候，认得的那把还没轮到，服务器就先掐了连接 ——
+# 报 "Too many authentication failures"，还会把来源 IP 关进 fail2ban（1 小时）。
+# 所以只递一把：递对了就一次成功，递错了也只算一次失败。
+#
+# CI 里没有 ~/.ssh/id_ed25519，那边的钥匙由 -i / SSH_AUTH_SOCK 给，脚本不动它。
+SSH_IDENTITY="${MICRODUCK_SSH_IDENTITY:-$HOME/.ssh/id_ed25519}"
+SSH_KEY_OPTS=""
+if [ -f "$SSH_IDENTITY" ]; then
+    SSH_KEY_OPTS="-o IdentitiesOnly=yes -i $SSH_IDENTITY"
+fi
+
 ssh_run() {
     if [ -n "$PORT" ]; then
-        ssh $SSH_OPTS -p "$PORT" "$@"
+        ssh $SSH_OPTS $SSH_KEY_OPTS -p "$PORT" "$@"
     else
-        ssh $SSH_OPTS "$@"
+        ssh $SSH_OPTS $SSH_KEY_OPTS "$@"
     fi
 }
 
