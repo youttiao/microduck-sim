@@ -122,6 +122,22 @@ class PolicySpec:
                         f"预览按周期 {self.period_s:.6f}s 播放（也就是安装时要填进 "
                         f"robotd.toml 的那个数），但策略是按 {self.trained_period_s:.6f}s 训练的。"
                     )
+                    # The two periods are not just two numbers to compare: the
+                    # robot advances the phase at 1/period, so a policy trained
+                    # with a shorter period runs its motion at that ratio of the
+                    # speed it was trained at. The preview therefore shows the
+                    # action in slow motion, and it is cut short by the
+                    # hand-back at the same place.
+                    speed = self.trained_period_s / self.period_s
+                    if abs(speed - 1.0) > 1e-6:
+                        shown = END_PHASE / completes if completes else END_PHASE
+                        out.append(
+                            f"所以在真机上这个动作只以 {speed:.0%} 的速度走："
+                            f"完整走完要 {self.period_s:.2f} 秒，"
+                            f"而机器人在 {END_PHASE * self.period_s:.2f} 秒"
+                            f"（相位 {END_PHASE:.2f}）就把控制权收回了 —— "
+                            f"动作只演到 {shown:.0%}。"
+                        )
                 else:
                     out.append(
                         f"预览按周期 {self.period_s:.6f}s 播放，也就是安装时要填进 "

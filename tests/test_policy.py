@@ -121,6 +121,28 @@ def test_a_correctly_trained_policy_is_not_cut_off() -> None:
     assert "对得上" in notes
 
 
+def test_two_periods_mean_the_action_runs_at_another_speed() -> None:
+    """Two different periods is not just two numbers to compare.
+
+    The robot advances the phase at 1/period, and the policy was trained with
+    its own period as the time axis. So a policy trained at 9.42 and installed
+    at 13.457143 runs its motion at 9.42/13.457143 = 70% of the speed it was
+    trained at: the whole move would take 13.46 s, and the robot takes the
+    control back after 9.42 s — so only 70% of it ever plays.
+    """
+    notes = " ".join(_spec().notes())
+    assert "70% 的速度" in notes
+    assert "13.46 秒" in notes
+    assert "9.42 秒" in notes
+    assert "只演到 70%" in notes
+
+
+def test_matching_periods_do_not_mention_a_speed() -> None:
+    """No mismatch, no speed to report."""
+    notes = " ".join(_spec(period_s=9.42, trained_period_s=9.42).notes())
+    assert "的速度" not in notes
+
+
 def test_the_manifest_states_the_class(tmp_path: Path) -> None:
     """The publisher writes `eval.install_class`; the site should not have to re-derive it."""
     folder = tmp_path / "p"
