@@ -48,6 +48,11 @@ CACHE_TTL_S = 24 * 3600
 #: missing feature — the box this runs on has one core and no GPU, and a render
 #: there takes minutes and 600 MB, which is enough to take the website down
 #: with it. The decision lives in the deployment file, so it is visible there.
+#: How long the service waits before re-reading a policy root that changed.
+#: A sync drops a thousand policies in one at a time; re-reading a thousand
+#: manifests on every request while that happens costs more than it is worth.
+RESCAN_INTERVAL_S = 5.0
+
 RENDER_MODES = ("on-demand", "published-only")
 
 #: Why published-only refuses, in the words the site will show.
@@ -82,6 +87,7 @@ class Simulator:
         self._lock = threading.Lock()
         self._policies: dict[str, policy_mod.PolicySpec] = {}
         self._root_mtime: float | None = None
+        self._last_read: float | None = None
         self.started_at = time.time()
 
     # -- policies ------------------------------------------------------------------
@@ -103,10 +109,19 @@ class Simulator:
             # Re-read the root when it has changed: the policies arrive by being
             # synced in, and a service that only looked once would serve an empty
             # catalogue until someone restarted it.
+            #
+            # But a sync drops a thousand policies into the root one at a time,
+            # and re-reading a thousand manifests on every request while that
+            # happens would cost more than it is worth. So a re-read is at most
+            # once every few seconds: the catalogue catches up a moment later,
+            # and a burst of changes is one re-read instead of a thousand.
             mtime = self._mtime()
-            if not self._policies or mtime != self._root_mtime:
+            now = time.monotonic()
+            due = self._last_read is None or (now - self._last_read) >= RESCAN_INTERVAL_S
+            if (not self._policies or mtime != self._root_mtime) and due:
                 self._policies = policy_mod.discover(self.root)
                 self._root_mtime = mtime
+                self._last_read = now
             return dict(self._policies)
 
     def spec(self, policy_id: str) -> policy_mod.PolicySpec | None:
@@ -120,6 +135,12 @@ class Simulator:
     # -- rendering -----------------------------------------------------------------
 
     def _cache_key(self, spec: policy_mod.PolicySpec, options: RenderOptions) -> str:
+        if not spec.onnx.is_file():
+            # A policy the simulator has heard of but has not downloaded: its
+            # manifest is here (so its published report can be answered), but
+            # there are no weights to render. That is "no preview to serve",
+            # not a crash.
+            raise NoPublishedPreview(spec.policy_id)
         stat = spec.onnx.stat()
         return f"{spec.policy_id}-{stat.st_mtime_ns:x}-{stat.st_size:x}-{options.fps}-{options.width}x{options.height}-{options.camera}"
 

@@ -109,6 +109,59 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def test_the_catalogue_catches_up_when_a_sync_lands(tmp_path: Path) -> None:
+    """The policies arrive by being synced in, so the service has to look again.
+
+    A sync drops them in one at a time, so the re-read is throttled: the
+    catalogue catches up a moment later rather than on every request.
+    """
+    root = _root(tmp_path, with_clip=False)
+    sim = Simulator(root, render_mode="published-only")
+    assert sim.spec("p") is not None
+
+    # a second policy lands
+    folder = root / "q"
+    folder.mkdir()
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "manifest.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
+
+    # not yet: the re-read is throttled
+    assert sim.spec("q") is None
+
+    # and once the throttle lets it
+    sim._last_read = None  # noqa: SLF001 — the throttle is the thing under test
+    assert sim.spec("q") is not None
+
+
+def test_a_policy_without_its_weights_is_still_a_policy(tmp_path: Path) -> None:
+    """A manifest is enough to answer about a policy.
+
+    A published clip runs from a quarter of a megabyte to eleven, so a server
+    that serves the catalogue does not keep the weights for a thousand
+    policies. What it keeps is the manifest: four kilobytes, and the
+    publisher's own render report is in it.
+    """
+    folder = tmp_path / "p"
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
+    assert not (folder / "policy.onnx").exists()
+
+    sim = Simulator(tmp_path, render_mode="published-only")
+    spec = sim.spec("p")
+    assert spec is not None
+    assert spec.install_class == "c"
+    meta = sim.meta_for(spec)
+    assert meta["fell_over"] is False
+    assert meta["source"] == "manifest"
+    # and there is no clip to serve, so it says so rather than guessing
+    assert meta["preview_available"] is False
+
+    # a machine that would render cannot either — there are no weights
+    sim2 = Simulator(tmp_path, render_mode="on-demand")
+    with pytest.raises(NoPublishedPreview):
+        sim2.render_cached(sim2.spec("p"))
+
+
 def test_the_refusal_is_a_503_with_a_reason(tmp_path: Path) -> None:
     root = _root(tmp_path, with_clip=False)
     port = _free_port()

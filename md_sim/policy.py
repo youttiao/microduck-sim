@@ -324,6 +324,29 @@ def _onnx_metadata(path: Path) -> dict[str, str]:
         return {}
 
 
+def _apply_manifest(spec: PolicySpec, manifest: dict[str, Any]) -> None:
+    """Take everything the manifest says about a policy.
+
+    Split out of `load_spec` because a policy the simulator has only *heard of*
+    — an index entry, a manifest with no weights behind it — has to be read the
+    same way as one it has on disk.
+    """
+    spec.install_class = _manifest_class(manifest) or "a"
+    spec.name = manifest.get("name")
+    spec.description = manifest.get("description") or ""
+    cmd = manifest.get("command") or {}
+    period = cmd.get("period_s")
+    if isinstance(period, (int, float)):
+        spec.period_s = float(period)
+    duration = manifest.get("duration_s")
+    if isinstance(duration, (int, float)):
+        spec.duration_s = float(duration)
+    slot = manifest.get("slot")
+    if slot == "roller":
+        spec.scene = "rollers"
+    spec.chain = bool(manifest.get("chain"))
+
+
 def load_spec(
     policy_id: str,
     onnx: Path,
@@ -336,26 +359,16 @@ def load_spec(
     carries it; a raw run directory does not, so the caller can supply it.
     """
     spec = PolicySpec(policy_id=policy_id, onnx=onnx)
-    metadata = _onnx_metadata(onnx)
+    # The ONNX carries metadata of its own, but a published policy's manifest
+    # is the better source and a policy synced without its weights has no ONNX
+    # to read. So this is a bonus, never a requirement.
+    metadata = _onnx_metadata(onnx) if onnx.is_file() else {}
 
     if folder is not None:
         manifest_path = folder / "manifest.json"
         if manifest_path.is_file():
             spec.manifest = _read_manifest(manifest_path)
-            spec.install_class = _manifest_class(spec.manifest) or "a"
-            spec.name = spec.manifest.get("name")
-            spec.description = spec.manifest.get("description") or ""
-            cmd = spec.manifest.get("command") or {}
-            period = cmd.get("period_s")
-            if isinstance(period, (int, float)):
-                spec.period_s = float(period)
-            duration = spec.manifest.get("duration_s")
-            if isinstance(duration, (int, float)):
-                spec.duration_s = float(duration)
-            slot = spec.manifest.get("slot")
-            if slot == "roller":
-                spec.scene = "rollers"
-            spec.chain = bool(spec.manifest.get("chain"))
+            _apply_manifest(spec, spec.manifest)
 
         env_yaml = folder / "params" / "env.yaml"
         if env_yaml.is_file():
@@ -399,7 +412,14 @@ def load_spec(
 
 
 def discover(root: Path) -> dict[str, PolicySpec]:
-    """Every policy under a root, keyed by policy id."""
+    """Every policy under a root, keyed by policy id.
+
+    A folder counts as a policy when it holds a manifest, whether or not the
+    weights are there: the published policy's own render report is in the
+    manifest, and that is what answers the question the site asks. A server
+    that serves published clips has no reason to keep 800 KB of ONNX per
+    policy in the catalogue.
+    """
     root = Path(root).expanduser()
     if not root.is_dir():
         return {}
@@ -407,7 +427,8 @@ def discover(root: Path) -> dict[str, PolicySpec]:
     for entry in sorted(root.iterdir()):
         if entry.is_dir():
             onnx = entry / "policy.onnx"
-            if onnx.is_file():
+            manifest = entry / "manifest.json"
+            if onnx.is_file() or manifest.is_file():
                 out[entry.name] = load_spec(entry.name, onnx, entry)
         elif entry.suffix == ".onnx":
             out[entry.stem] = load_spec(entry.stem, entry, None)

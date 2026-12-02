@@ -93,6 +93,17 @@ chmod 755 "$POLICY_ROOT" "$CACHE_DIR" "$APP_DIR"
 say "策略库"
 # 从 Hub 拉已发布的策略。没有 HF_TOKEN 的话 Hub 按 IP 限流，
 # 目录会拉不到 —— token 从 microduck-platform.env 那儿借（同一个账号）。
+#
+# 两遍，理由是成本：
+#
+#   自己的账号 —— 连权重和片段一起拉。渲染要权重，而片段是机器人自己会播
+#     的那个文件，字节一模一样。
+#   社区那一千多条 —— 只拉 manifest（4 KB 一条）。片段平均 6 MB（小的
+#     276 KB，大的 11 MB），一千多条就是 7 个多 GB —— 这台机器的盘装不下，
+#     而且片段本来就该留在 Hub 上。
+#
+# 第二遍在后台跑：它要十几分钟，而部署不必等它。同步是幂等的，下一次
+# 部署接着没做完的那部分。
 if [ -f /etc/microduck-platform.env ]; then
     # shellcheck disable=SC1091
     . /etc/microduck-platform.env
@@ -100,11 +111,16 @@ fi
 export HF_TOKEN=${HF_TOKEN:-}
 if [ -n "$HF_TOKEN" ]; then
     ( cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" tools/sync_from_hub.py \
-        --root "$POLICY_ROOT" ) || warn "Hub 同步没成功 —— 目录里可能还是旧的"
+        --root "$POLICY_ROOT" --tags "" ) \
+        || warn "自己的策略没同步上 —— 目录里可能还是旧的"
+    ( cd "$APP_DIR" && nohup "$APP_DIR/.venv/bin/python" tools/sync_from_hub.py \
+        --root "$POLICY_ROOT" --manifest-only --no-onnx \
+        > "$CACHE_DIR/hub-sync.log" 2>&1 & )
+    say "  社区那一千多条在后台同步（manifest），日志在 $CACHE_DIR/hub-sync.log"
 else
     warn "没有 HF_TOKEN —— 不从 Hub 同步策略"
 fi
-ls -1 "$POLICY_ROOT" 2>/dev/null | sed 's/^/  /' || true
+ls -1 "$POLICY_ROOT" 2>/dev/null | sed 's/^/  /' | head -20 || true
 
 say "systemd"
 install -m 644 "$APP_DIR/deploy/systemd/$SERVICE" "/etc/systemd/system/$SERVICE"
