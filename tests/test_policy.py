@@ -205,3 +205,45 @@ def test_the_training_config_beats_the_manifests_render_report(tmp_path: Path) -
     spec = load_spec("p", folder / "policy.onnx", folder)
     assert spec.trained_period_s == 9.42
 
+
+
+def test_a_manifest_whose_command_is_a_list_does_not_take_the_library_down(tmp_path: Path) -> None:
+    """A stranger's manifest can have `command` as an ARRAY.
+
+    One repository on the Hub has it that way, and it took the whole policy
+    library with it: the truthy list went past `or {}`, the `.get` after it
+    raised, and every endpoint that reads the library stopped answering --
+    while the service itself still looked perfectly alive.
+    """
+    folder = tmp_path / "p"
+    folder.mkdir(parents=True)
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "manifest.json").write_text(json.dumps({
+        "schema_version": 2,
+        "kind": "episodic",
+        "command": ["not", "an", "object"],
+    }), encoding="utf-8")
+
+    spec = load_spec("p", folder / "policy.onnx", folder)
+    # No usable command block -> a constant command -> a one-shot skill, which is
+    # what the website derives from the same manifest.
+    assert spec.install_class == "a"
+    assert spec.trained_period_s is None
+
+
+def test_the_other_manifest_blocks_are_guarded_too(tmp_path: Path) -> None:
+    """`kind`, `eval` and `training` can be the wrong type as well."""
+    folder = tmp_path / "p"
+    folder.mkdir(parents=True)
+    (folder / "policy.onnx").write_bytes(b"")
+    (folder / "manifest.json").write_text(json.dumps({
+        "schema_version": 2,
+        "kind": ["also", "not", "a", "string"],
+        "command": {"encoding": "phase", "period_s": 13.457143},
+        "eval": ["nope"],
+        "training": ["nope"],
+    }), encoding="utf-8")
+
+    spec = load_spec("p", folder / "policy.onnx", folder)
+    assert spec.install_class == "c"          # the encoding still says phase
+    assert spec.trained_period_s is None      # but there is no render report to read

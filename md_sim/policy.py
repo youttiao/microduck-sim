@@ -149,15 +149,35 @@ class PolicySpec:
 # -- discovery --------------------------------------------------------------------
 
 
+def manifest_block(manifest: dict[str, Any], key: str) -> dict[str, Any]:
+    """A named block of a manifest, when it is one.
+
+    A manifest is somebody else's file. `command` can be an object, or `null`,
+    or -- as one repository on the Hub has it -- a **list**. `x or {}` only
+    rescues the `null` case: a list is truthy, so the `.get` that follows
+    raises, and that takes the whole policy library down with it -- every
+    endpoint that reads the library stops answering, while the service itself
+    looks perfectly alive.
+
+    The website already treats a non-object `command` as "this manifest has no
+    command block" (`app/policy.py::_command_of`); this is the same rule, one
+    library over.
+    """
+    value = manifest.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _manifest_class(manifest: dict[str, Any]) -> str | None:
     """The install class, if the manifest states one."""
-    eval_block = manifest.get("eval") or {}
+    eval_block = manifest_block(manifest, "eval")
     stated = eval_block.get("install_class")
     if isinstance(stated, str) and stated.lower() in CLASSES:
         return stated.lower()
     # Otherwise derive it the way the daemon reads it.
-    encoding = ((manifest.get("command") or {}).get("encoding") or "constant").lower()
-    kind = (manifest.get("kind") or "episodic").lower()
+    encoding = manifest_block(manifest, "command").get("encoding")
+    encoding = encoding.lower() if isinstance(encoding, str) else "constant"
+    kind = manifest.get("kind")
+    kind = kind.lower() if isinstance(kind, str) else "episodic"
     if encoding == "phase":
         return "c"
     if encoding == "posture_flag":
@@ -172,7 +192,7 @@ def _manifest_trained_period(manifest: dict[str, Any]) -> float | None:
     with — a different number. The trained period is the one that says whether the
     motion fits inside the daemon's 70% window, so it is what a preview needs.
     """
-    render = (manifest.get("eval") or {}).get("render") or {}
+    render = manifest_block(manifest_block(manifest, "eval"), "render")
     value = render.get("period_trained_s")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
         return float(value)
@@ -334,7 +354,7 @@ def _apply_manifest(spec: PolicySpec, manifest: dict[str, Any]) -> None:
     spec.install_class = _manifest_class(manifest) or "a"
     spec.name = manifest.get("name")
     spec.description = manifest.get("description") or ""
-    cmd = manifest.get("command") or {}
+    cmd = manifest_block(manifest, "command")
     period = cmd.get("period_s")
     if isinstance(period, (int, float)):
         spec.period_s = float(period)
@@ -399,7 +419,7 @@ def load_spec(
         # The motion's own duration, which is what the phase must be sized against.
         task_id = (
             task_id
-            or (spec.manifest.get("training") or {}).get("task_id")
+            or manifest_block(spec.manifest, "training").get("task_id")
             or metadata.get("task_id")
         )
         if task_id:

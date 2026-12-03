@@ -154,7 +154,7 @@ class Simulator:
         and on a one-core box that takes tens of seconds, which is longer than the
         website's own timeout for asking.
         """
-        published = (spec.manifest.get("eval") or {}).get("render")
+        published = policy_mod.manifest_block(spec.manifest, "eval").get("render")
         if isinstance(published, dict) and published:
             meta = dict(published)
             meta.setdefault("policy_id", spec.policy_id)
