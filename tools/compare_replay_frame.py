@@ -50,6 +50,11 @@ def main() -> int:
     blend.save(out)
 
     # The duck's silhouette in each, measured in millimetres inside the window.
+    # The mask is "bright enough to be something, and not floor": the floor and
+    # the sky are blue-dominant, the duck is white, grey, black or orange. A
+    # brightness threshold alone would catch the clip floor's pale grid lines in
+    # one frame and the other frame's lit top faces in the other, which is a
+    # difference in shading rather than in where the duck is.
     def box(image: Image.Image, mask) -> tuple[float, float, float, float]:
         a = np.asarray(image).astype(int)
         r, g, b = a[..., 0], a[..., 1], a[..., 2]
@@ -58,10 +63,14 @@ def main() -> int:
         return (xs.min() / w * WINDOW_M[0] * 1000, ys.min() / h * WINDOW_M[1] * 1000,
                 xs.max() / w * WINDOW_M[0] * 1000, ys.max() / h * WINDOW_M[1] * 1000)
 
-    white = lambda r, g, b: (np.minimum(np.minimum(r, g), b) > 150)  # noqa: E731
-    em, ew = box(m_fit, white), box(w_crop, white)
+    def duck(r, g, b):
+        bright = np.maximum(np.maximum(r, g), b) > 60
+        floor = (b > r + 15) & (b > g + 10)
+        return bright & ~floor
+
+    em, ew = box(m_fit, duck), box(w_crop, duck)
     print(f"window {WINDOW_M[0] * 1000:.0f} x {WINDOW_M[1] * 1000:.0f} mm, "
-          f"white parts (left, top, right, bottom) in mm")
+          f"the duck's silhouette (left, top, right, bottom) in mm")
     print(f"  MuJoCo  {tuple(round(v) for v in em)}")
     print(f"  website {tuple(round(v) for v in ew)}")
     print(f"  worst difference {max(abs(a - b) for a, b in zip(em, ew)):.0f} mm")

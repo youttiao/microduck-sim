@@ -67,6 +67,13 @@ KEEP_RATIO = 0.12
 #: Never decimate a part below this; a small part that lost its shape is worse
 #: than a small part that cost a few kilobytes.
 MIN_FACES = 200
+#: How far a decimated part may move the part's outline, in metres. A part that
+#: sticks out further than this is a spike rather than a simplification, and the
+#: 3D view would show a duck that is not the one in the clip: measured, three
+#: parts did exactly that at the ratio above -- one grew by 21 mm.
+OUTLINE_TOLERANCE = 0.002
+#: What to try, in order, when the first ratio breaks the outline.
+KEEP_RATIOS = (KEEP_RATIO, 0.25, 0.5)
 #: Faces are written as 16-bit indices, which is half the bytes of 32-bit ones.
 #: Every part has to stay under this many vertices for that to be legal.
 UINT16_LIMIT = 65535
@@ -108,34 +115,64 @@ def _round(values, digits: int = 6) -> list[float]:
     return [round(float(v), digits) for v in np.asarray(values).ravel()]
 
 
+def _outline_error(before: np.ndarray, after: np.ndarray) -> float:
+    """How far `after` moves the outline of `before`, in metres.
+
+    Both directions count: a part that grew has a spike on it, and a part that
+    shrank has lost part of its surface.
+    """
+    lo_b, hi_b = before.min(axis=0), before.max(axis=0)
+    lo_a, hi_a = after.min(axis=0), after.max(axis=0)
+    return float(max(np.maximum(lo_b - lo_a, hi_a - hi_b).max(),
+                     np.maximum(lo_a - lo_b, hi_b - hi_a).max(), 0.0))
+
+
 def _decimate(verts: np.ndarray, faces: np.ndarray, name: str) -> tuple[np.ndarray, np.ndarray, bool]:
     """One mesh, fewer triangles. Falls back to the original if it cannot be done.
 
     Returns (vertices, faces, simplified) so the caller can report the parts that
-    would not simplify instead of quietly shipping them at full size.
+    would not simplify instead of quietly shipping them at full size. A ratio that
+    moves the part's outline further than `OUTLINE_TOLERANCE` is not a
+    simplification, so a gentler one is tried, and the original is kept if none
+    of them holds the outline.
     """
     if faces.shape[0] <= MIN_FACES:
         return verts, faces, False
-    target = max(MIN_FACES, int(faces.shape[0] * KEEP_RATIO))
     try:
         import fast_simplification
+    except ImportError as exc:  # a part that will not simplify is still a part
+        print(f"    ! {name}: no decimator ({exc}); keeping {faces.shape[0]} faces")
+        return verts, faces, False
 
-        points, triangles = fast_simplification.simplify(
-            np.ascontiguousarray(verts, dtype=np.float64),
-            np.ascontiguousarray(faces, dtype=np.int32),
-            target_count=target,
-            # The default aggressiveness (7) stalls on parts made of many small
-            # disconnected shells -- the battery and the motor barely lose a
-            # triangle. 10 pushes through them.
-            agg=10,
-        )
-    except Exception as exc:  # a part that will not simplify is still a part
-        print(f"    ! {name}: decimation failed ({exc}); keeping {faces.shape[0]} faces")
-        return verts, faces, False
-    if points.shape[0] < 3 or triangles.shape[0] < 1:
-        print(f"    ! {name}: decimation produced nothing; keeping the original")
-        return verts, faces, False
-    return points.astype(np.float32), triangles.astype(np.int32), True
+    for ratio in KEEP_RATIOS:
+        target = max(MIN_FACES, int(faces.shape[0] * ratio))
+        if target >= faces.shape[0]:
+            break
+        try:
+            points, triangles = fast_simplification.simplify(
+                np.ascontiguousarray(verts, dtype=np.float64),
+                np.ascontiguousarray(faces, dtype=np.int32),
+                target_count=target,
+                # The default aggressiveness (7) stalls on parts made of many small
+                # disconnected shells -- the battery and the motor barely lose a
+                # triangle. 10 pushes through them.
+                agg=10,
+            )
+        except Exception as exc:
+            print(f"    ! {name}: decimation failed ({exc}); keeping {faces.shape[0]} faces")
+            return verts, faces, False
+        if points.shape[0] < 3 or triangles.shape[0] < 1:
+            continue
+        error = _outline_error(verts, points)
+        if error <= OUTLINE_TOLERANCE:
+            if ratio != KEEP_RATIO:
+                print(f"    ~ {name}: kept {ratio:.0%} of the faces to hold the outline "
+                      f"({error * 1000:.1f} mm at {KEEP_RATIO:.0%})")
+            return points.astype(np.float32), triangles.astype(np.int32), True
+        print(f"    ! {name}: {ratio:.0%} moved the outline by {error * 1000:.1f} mm")
+
+    print(f"    ! {name}: no ratio held the outline; keeping {faces.shape[0]} faces")
+    return verts, faces, False
 
 
 def export_scene(model, scene_name: str, out_dir: Path) -> dict:

@@ -31,12 +31,14 @@ W, H = 480, 360
 
 
 def project(points: np.ndarray, pos: np.ndarray, forward: np.ndarray, up: np.ndarray,
-            fovy_deg: float) -> np.ndarray:
+            fovy_deg: float) -> tuple[np.ndarray, np.ndarray]:
     right = np.cross(forward, up)
+    true_up = np.cross(right, forward)
     rel = points - pos
     depth = rel @ forward
     focal = (H / 2) / np.tan(np.radians(fovy_deg) / 2)
-    return W / 2 + (rel @ right) / depth * focal
+    return (W / 2 + (rel @ right) / depth * focal,
+            H / 2 - (rel @ true_up) / depth * focal)
 
 
 def main() -> int:
@@ -60,7 +62,6 @@ def main() -> int:
     orange = (r > 150) & (g > 60) & (g < 170) & (b < 90)
     ys, xs = np.nonzero(orange)
     print(f"rendered orange pixels: {len(xs)}  x {xs.min()}-{xs.max()}  y {ys.min()}-{ys.max()}")
-
     # Every vertex of every orange geom, in the world.
     world_points = []
     for gid in range(model.ngeom):
@@ -86,8 +87,9 @@ def main() -> int:
 
     for name, pos in (("reported (scene.camera[0].pos)", reported),
                       ("ideal (lookat - forward * distance)", ideal)):
-        px = project(points, pos, forward, up, 45.0)
-        print(f"{name:<38} predicted orange x {px.min():.1f}-{px.max():.1f}")
+        px, py = project(points, pos, forward, up, 45.0)
+        print(f"{name:<38} predicted orange x {px.min():.1f}-{px.max():.1f}"
+              f"  y {py.min():.1f}-{py.max():.1f}")
 
     renderer.close()
     return 0

@@ -45,12 +45,10 @@ def main() -> int:
     vertices = np.fromfile(REPLAY / scene["meshFile"], dtype="<f4",
                            count=scene["vertexCount"] * 3).reshape(-1, 3)
 
-    # Every orange vertex, in MuJoCo's world frame, exactly as the browser places it.
+    # Every mesh vertex, in MuJoCo's world frame, exactly as the browser places it.
     world = []
+    orange_flags = []
     for geom in scene["geoms"]:
-        rgba = geom["rgba"]
-        if not (rgba[0] > 0.8 and rgba[1] < 0.6 and rgba[2] < 0.3):
-            continue
         mesh = scene["meshes"][geom["mesh"]]
         verts = vertices[mesh["vertexOffset"]:mesh["vertexOffset"] + mesh["vertexCount"]]
         body_pos = poses[frame, geom["body"], 0:3].astype(np.float64)
@@ -58,7 +56,10 @@ def main() -> int:
         geom_mat = quat_to_mat(np.asarray(geom["quat"], dtype=np.float64))
         geom_pos = np.asarray(geom["pos"], dtype=np.float64)
         world.append(body_pos + (verts @ geom_mat.T + geom_pos) @ body_mat.T)
+        rgba = geom["rgba"]
+        orange_flags.append(np.full(len(verts), rgba[0] > 0.8 and rgba[1] < 0.6 and rgba[2] < 0.3))
     points = np.concatenate(world)
+    is_orange = np.concatenate(orange_flags)
 
     cam = poses_doc["camera"]
     forward = np.asarray(cam["forward"], dtype=np.float64)
@@ -82,13 +83,18 @@ def main() -> int:
     a = np.asarray(shot).astype(int)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     orange = (r > 150) & (g > 60) & (g < 170) & (b < 90)
-    ys, xs = np.nonzero(orange)
+    duck = (np.maximum(np.maximum(r, g), b) > 60) & ~((b > r + 15) & (b > g + 10))
 
-    print(f"screenshot {width}x{height}, frame {frame}, {len(points)} orange vertices")
-    print(f"  predicted  x {px.min():7.1f} - {px.max():7.1f}   y {py.min():7.1f} - {py.max():7.1f}")
-    print(f"  in the shot x {xs.min():7.1f} - {xs.max():7.1f}   y {ys.min():7.1f} - {ys.max():7.1f}")
-    print(f"  difference  x {abs(px.min() - xs.min()):5.1f} / {abs(px.max() - xs.max()):5.1f}"
-          f"   y {abs(py.min() - ys.min()):5.1f} / {abs(py.max() - ys.max()):5.1f}  px")
+    print(f"image {width}x{height}, frame {frame}, {len(points)} mesh vertices")
+    for name, mask, keep in (
+        ("orange parts", orange, is_orange),
+        ("whole duck ", duck, np.ones(len(points), dtype=bool)),
+    ):
+        ys, xs = np.nonzero(mask)
+        print(f"  {name} predicted x {px[keep].min():7.1f} - {px[keep].max():7.1f}"
+              f"   y {py[keep].min():7.1f} - {py[keep].max():7.1f}")
+        print(f"  {name} in image  x {xs.min():7.1f} - {xs.max():7.1f}"
+              f"   y {ys.min():7.1f} - {ys.max():7.1f}")
     return 0
 
 
