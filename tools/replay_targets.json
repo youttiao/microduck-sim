@@ -1,0 +1,82 @@
+[
+  {
+    "slug": "expressive-cmu01t01playgroundjump",
+    "repo_id": "youttiao/microduck-expressive-cmu01t01playgroundjump",
+    "name": "expressive-cmu01t01playgroundjump",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck"
+  },
+  {
+    "slug": "expressive-cmu05t02dancearms",
+    "repo_id": "youttiao/microduck-expressive-cmu05t02dancearms",
+    "name": "expressive-cmu05t02dancearms",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck"
+  },
+  {
+    "slug": "expressive-cmu05t05dancehighkick",
+    "repo_id": "youttiao/microduck-expressive-cmu05t05dancehighkick",
+    "name": "expressive-cmu05t05dancehighkick",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck"
+  },
+  {
+    "slug": "expressive-cmu09t05run",
+    "repo_id": "youttiao/microduck-expressive-cmu09t05run",
+    "name": "expressive-cmu09t05run",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu09T05Run-MicroDuck"
+  },
+  {
+    "slug": "expressive-cmu43t01walk",
+    "repo_id": "youttiao/microduck-expressive-cmu43t01walk",
+    "name": "expressive-cmu43t01walk",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck"
+  },
+  {
+    "slug": "expressive-demosway",
+    "repo_id": "youttiao/microduck-expressive-demosway",
+    "name": "expressive-demosway",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-DemoSway-MicroDuck"
+  },
+  {
+    "slug": "expressive-hmph-r2",
+    "repo_id": "youttiao/microduck-expressive-hmph-r2",
+    "name": "expressive-hmph-r2",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck"
+  },
+  {
+    "slug": "expressive-tremendous-70",
+    "repo_id": "youttiao/microduck-expressive-tremendous-70",
+    "name": "expressive-tremendous-70",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Tremendous-70-MicroDuck"
+  },
+  {
+    "slug": "groundpick-flat",
+    "repo_id": "youttiao/microduck-groundpick-flat",
+    "name": "groundpick-flat",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-GroundPick-Flat-MicroDuck"
+  },
+  {
+    "slug": "spin-flat",
+    "repo_id": "youttiao/microduck-spin-flat",
+    "name": "spin-flat",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Spin-Flat-MicroDuck"
+  }
+]

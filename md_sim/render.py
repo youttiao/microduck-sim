@@ -63,6 +63,10 @@ The up-axis separates those cleanly; the height does not.
 SINK_Z = 0.02
 """The trunk below this is through the floor — physics broke, not a pose."""
 
+#: The height the preview camera looks at. It follows the duck's x and y and stays
+#: at this height, so the floor is what moves in the frame.
+CAMERA_LOOKAT_Z = 0.12
+
 #: How long a run may take in wall-clock seconds before we give up on it.
 WALL_CLOCK_CAP_S = 120.0
 
@@ -104,11 +108,38 @@ class RenderOptions:
     falls over, which would be a false verdict on a policy that is fine.
     """
 
+    record_poses: bool = False
+    """Also record where every body is, at every frame that gets rendered.
+
+    The website's 3D replay is built from this. It is deliberately recorded at
+    the same instants as the pixels, out of the same rollout, so the 3D view and
+    the clip are the same simulation rather than two runs that happen to agree.
+    """
+
 
 @dataclass
 class RenderResult:
     frames: list[np.ndarray] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
+    poses: list[np.ndarray] = field(default_factory=list)
+    """One `(nbody, 7)` array per rendered frame — `[x, y, z, qw, qx, qy, qz]`
+    for every body, in MuJoCo's world frame. Empty unless `record_poses`."""
+    cameras: list[np.ndarray] = field(default_factory=list)
+    """One `[lookat x, y, z, offset x, y, z, forward x, y, z]` per rendered frame —
+    the point the clip's camera looked at, where the camera was relative to it,
+    and which way it looked. Empty unless `record_poses`."""
+
+    def body_poses(self) -> np.ndarray:
+        """The recorded poses as one `(frames, nbody, 7)` array."""
+        if not self.poses:
+            return np.zeros((0, 0, 7), dtype=np.float32)
+        return np.stack(self.poses).astype(np.float32)
+
+    def camera_poses(self) -> np.ndarray:
+        """The recorded cameras as one `(frames, 9)` array."""
+        if not self.cameras:
+            return np.zeros((0, 9), dtype=np.float32)
+        return np.stack(self.cameras).astype(np.float32)
 
 
 # -- cameras ------------------------------------------------------------------------
@@ -185,6 +216,48 @@ def _trunk_up_z(data, trunk_body_id: int) -> float:
     """How much of the trunk's up axis still points at the sky. 1.0 = upright."""
     xmat = data.xmat[trunk_body_id]
     return float(xmat[8])
+
+
+def _body_poses(data) -> np.ndarray:
+    """Every body's world pose, as `[x, y, z, qw, qx, qy, qz]` rows.
+
+    MuJoCo's own forward kinematics, not a re-derivation: whatever the renderer
+    just drew is what gets recorded. Note that `mj_step` leaves `xpos`/`xquat`
+    describing the state it stepped *from* — the same one-frame lag the pixels
+    have — and recording here rather than after a `mj_forward` keeps the 3D view
+    frame-identical to the clip instead of one control step ahead of it.
+    """
+    return np.concatenate([data.xpos, data.xquat], axis=1).astype(np.float32)
+
+
+def _camera_pose(renderer, cam) -> np.ndarray:
+    """Where the camera was, as `[lookat point, offset from it, look direction]`.
+
+    The lookat is the duck's *current* joint position, not the recorded body
+    position: `mj_step` leaves `xpos` one control step behind `qpos` (see
+    `_body_poses`), and the frame is drawn from that lagged geometry with the
+    camera already pointing at the newer position. A 3D view that wants the clip's
+    camera has to follow the same point, or a walking duck sits a centimetre off
+    centre.
+
+    The offset is `lookat - forward * distance`, from MuJoCo's own `forward` and
+    `distance`. It is NOT `scene.camera[0].pos - lookat`: that field sits 3.4 cm
+    to the -x side of where the frame is actually drawn from, which
+    `tools/probe_camera_projection.py` checks by projecting the orange parts with
+    both and comparing against the rendered pixels.
+    """
+    gl = renderer.scene.camera[0]
+    forward = np.asarray(gl.forward, dtype=np.float64)
+    offset = -forward * float(cam.distance)
+    lookat = np.asarray(cam.lookat, dtype=np.float64)
+    return np.concatenate([lookat, offset, forward]).astype(np.float32)
+
+
+def _camera_fovy(renderer, cam) -> float:
+    """The vertical field of view the frame was drawn with, from the frustum."""
+    gl = renderer.scene.camera[0]
+    height = float(gl.frustum_top) - float(gl.frustum_bottom)
+    return float(2.0 * np.degrees(np.arctan(height / 2.0 / float(gl.frustum_near))))
 
 
 # -- rendering ---------------------------------------------------------------------
@@ -309,6 +382,8 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
     render_every = max(1, round(1.0 / (options.fps * dt)))
 
     frames: list[np.ndarray] = []
+    poses: list[np.ndarray] = []
+    cameras: list[np.ndarray] = []
     min_z = HOME_TRUNK_Z
     min_up_z = 1.0
     fell_over = False
@@ -363,9 +438,12 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
             ]
             cam.lookat[0] = float(data.qpos[adr + 0])
             cam.lookat[1] = float(data.qpos[adr + 1])
-            cam.lookat[2] = 0.12
+            cam.lookat[2] = CAMERA_LOOKAT_Z
             renderer.update_scene(data, camera=cam)
             frames.append(renderer.render().copy())
+            if options.record_poses:
+                poses.append(_body_poses(data))
+                cameras.append(_camera_pose(renderer, cam))
             _sample()
         if time.perf_counter() - wall_start > options.max_wall_s:
             truncated = True
@@ -377,11 +455,17 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         if len(frames) and len(frames) % max(1, render_every) == 0:
             renderer.update_scene(data, camera=cam)
             frames.append(renderer.render().copy())
+            if options.record_poses:
+                poses.append(_body_poses(data))
+                cameras.append(_camera_pose(renderer, cam))
         if time.perf_counter() - wall_start > options.max_wall_s:
             truncated = True
             break
 
     wall = time.perf_counter() - wall_start
+    # Only read back when it will be used: an ordinary render must not do extra
+    # work, or fail, on a path that never asked for a camera record.
+    camera_fovy = _camera_fovy(renderer, cam) if options.record_poses else None
     renderer.close()
 
     duck_time = (step + 1) * dt
@@ -460,7 +544,18 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         "renderer_commit": renderer_commit(),
         "notes": notes,
     }
-    return RenderResult(frames=frames, meta=meta)
+    if options.record_poses:
+        # Only when asked, so an existing caller's report -- and the manifest a
+        # publisher writes from it -- is byte-for-byte what it was.
+        meta["poses"] = len(poses)
+        meta["pose_hz"] = options.fps
+        meta["pose_bodies"] = int(poses[0].shape[0]) if poses else 0
+        # The camera the frames were drawn with, so a 3D view can start from the
+        # clip's own viewpoint instead of a re-derived copy of it.
+        meta["camera_fovy"] = round(camera_fovy, 4)
+        meta["camera_distance"] = round(float(cam.distance), 6)
+        meta["camera_lookat_z"] = CAMERA_LOOKAT_Z
+    return RenderResult(frames=frames, meta=meta, poses=poses, cameras=cameras)
 
 
 def render_stream(
