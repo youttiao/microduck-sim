@@ -1,0 +1,111 @@
+name: 录制三维回放
+
+# 新的策略发布到 Hub 之后，站点目录里就多一条策略，但它没有三维回放。
+# 这个工作流问线上目录"哪些是我们的"，把缺的那些按同一次仿真录下来，
+# 验证通过后向站点仓库开一个 PR。
+#
+# 它从不推 main：推站点仓库的 main 就是部署，所以那一步留给一个看 diff 的人。
+
+on:
+  schedule:
+    # 03:17 UTC，不整点，避开别的定时任务。
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "重新录制全部策略（默认只录缺的）"
+        type: boolean
+        default: false
+
+concurrency:
+  group: microduck-replays
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: 录制、验证、开 PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SITE: ${{ vars.SITE_ORIGIN || 'https://microduck.20231114.xyz' }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      PLATFORM_REPO_TOKEN: ${{ secrets.PLATFORM_REPO_TOKEN }}
+    steps:
+      - name: 没有写权限就停在这里
+        run: |
+          set -euo pipefail
+          if [ -z "${PLATFORM_REPO_TOKEN:-}" ]; then
+            echo "PLATFORM_REPO_TOKEN 没有设置：没有它就没法向站点仓库开 PR。" >&2
+            echo "给它一个对 youttiao/microduck-platform 有写权限的 token（只用来开 PR，不推 main）。" >&2
+            exit 1
+          fi
+
+      - name: 检出模拟器
+        uses: actions/checkout@v7
+        with:
+          # 两个仓库并排：导出器按 <sim 的上级>/microduck-platform 找站点仓库。
+          path: microduck-sim
+
+      - name: 检出站点
+        uses: actions/checkout@v7
+        with:
+          repository: youttiao/microduck-platform
+          token: ${{ secrets.PLATFORM_REPO_TOKEN }}
+          path: microduck-platform
+
+      - name: 装 uv
+        run: |
+          set -euo pipefail
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: 无头渲染要的软件 GL
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1-mesa-dri libglx-mesa0 libosmesa6 >/dev/null
+
+      - name: 装依赖（含 tools 组）
+        working-directory: microduck-sim
+        run: |
+          set -euo pipefail
+          uv sync --group tools
+
+      - name: 录制缺的、验证、报告
+        working-directory: microduck-sim
+        env:
+          # 这台机器没有 GPU：EGL 要一个真设备，OSMesa 不需要。
+          MUJOCO_GL: osmesa
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.all }}" = "true" ]; then
+            uv run python tools/publish_replays.py --from-site "$SITE" --all
+          else
+            uv run python tools/publish_replays.py --from-site "$SITE"
+          fi
+
+      - name: 向站点仓库开 PR
+        working-directory: microduck-platform
+        env:
+          GH_TOKEN: ${{ secrets.PLATFORM_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- app/static/replay)" ]; then
+            echo "站点仓库没有变化 —— 没有新策略缺回放。"
+            exit 0
+          fi
+          branch="replays/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add app/static/replay
+          git commit -m "三维回放：录制站点目录里新增的策略"
+          git push origin "$branch"
+          gh pr create --repo youttiao/microduck-platform \
+            --base main --head "$branch" \
+            --title "三维回放：录制新增的策略" \
+            --body "$(git log -1 --stat --format=%b)"
+          echo "开了 PR；合并它才会部署。"

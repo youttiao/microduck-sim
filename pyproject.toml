@@ -46,3 +46,18 @@ packages = ["md_sim"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# The replay exporter (`tools/export_replays.py`) and nothing else. It pulls the
+# published weights from the Hub and writes the robot's own meshes into a flat
+# buffer for the browser; the simulator service itself does neither, so these
+# stay out of the dependencies above and out of the image the service runs from.
+#
+# `fast-simplification` and `huggingface-hub` are both pinned exactly, because
+# this tool produces binary data that gets published: the meshes are a function
+# of the decimator's version when `--decimate` is used, and the weights it
+# fetches should come from the same client the recordings were made with. Bump
+# them deliberately, re-record, and let `tools/verify_replays.py` say whether
+# anything moved.
+tools = [
+    "fast-simplification==0.2.0",
+    "huggingface-hub==1.15.0",
+]

@@ -51,6 +51,22 @@ def main() -> int:
     work = DUCK / "share" / "replay_work" / slug
     spec = load_spec(slug, work / "policy.onnx", work)
 
+    # A slot policy is driven by a command of its own -- a flamingo's twist
+    # carries [flag, side, 0] -- and the recording used it. Re-running with the
+    # default gait command would be a different rollout, and the comparison
+    # below would be between two different runs.
+    options = R.RenderOptions(record_poses=True, fps=25)
+    for target in json.loads(
+        (SIM / "tools" / "replay_targets.json").read_text(encoding="utf-8")
+    ):
+        if target.get("slug") != slug:
+            continue
+        if target.get("twist"):
+            options.twist = tuple(float(v) for v in target["twist"])
+        if target.get("duration_s"):
+            options.duration_s = float(target["duration_s"])
+        print(f"  driven with twist={options.twist} duration_s={options.duration_s}")
+
     # Record MuJoCo's own geom world transforms at exactly the instants the poses
     # are recorded, by wrapping the function the renderer already calls.
     geom_world: list[tuple[np.ndarray, np.ndarray]] = []
@@ -62,7 +78,7 @@ def main() -> int:
 
     R._body_poses = patched
     try:
-        result = R.render(spec, R.RenderOptions(record_poses=True, fps=25))
+        result = R.render(spec, options)
     finally:
         R._body_poses = original
 
@@ -74,27 +90,23 @@ def main() -> int:
     print(f"exported poses identical to this re-run: {np.allclose(exported, poses, atol=1e-6)} "
           f"(max |diff| {float(np.abs(exported - poses).max()):.2e})")
 
-    # The exporter walked model.geom in order and kept the mesh geoms; redo that
-    # mapping so each exported geom can be matched to its MuJoCo id.
+    # The exporter walked model.geom in order and kept the mesh geoms, minus the
+    # ones that declared a part that was already there. Each exported geom
+    # says which geom of the model it is, so the two can be matched up exactly.
     model, _data, _bam = R._build_model(spec)
-    mesh_geom_ids = [
-        g for g in range(model.ngeom)
-        if int(model.geom_type[g]) == int(mujoco.mjtGeom.mjGEOM_MESH)
-    ]
-    assert len(mesh_geom_ids) == len(scene["geoms"]), (len(mesh_geom_ids), len(scene["geoms"]))
 
     worst_pos = 0.0
     worst_rot = 0.0
     worst_at = None
     for f in range(min(len(geom_world), poses.shape[0])):
         gxpos, gxmat = geom_world[f]
-        for i, geom in enumerate(scene["geoms"]):
+        for geom in scene["geoms"]:
             b = geom["body"]
             body_pos = poses[f, b, 0:3].astype(np.float64)
             body_mat = quat_to_mat(poses[f, b, 3:7])
             pos = body_pos + body_mat @ np.asarray(geom["pos"], dtype=np.float64)
             mat = body_mat @ quat_to_mat(np.asarray(geom["quat"], dtype=np.float64))
-            gid = mesh_geom_ids[i]
+            gid = int(geom["mjcfIndex"])
             dp = float(np.abs(pos - gxpos[gid]).max())
             dr = float(np.abs(mat - gxmat[gid].reshape(3, 3)).max())
             if dp > worst_pos:

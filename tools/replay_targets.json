@@ -78,5 +78,16 @@
     "klass": "C",
     "preview_url": "media/preview.mp4",
     "task_id": "Mjlab-Spin-Flat-MicroDuck"
+  },
+  {
+    "slug": "flamingo-cycle-hard",
+    "repo_id": "youttiao/microduck-flamingo-cycle",
+    "name": "flamingo-cycle-hard",
+    "klass": "B",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck",
+    "twist": [1.0, 1.0, 0.0],
+    "duration_s": 6.0,
+    "note": "回放按 twist = [flag, side, 0] 录制：flag = 1 要求单脚站立，side = +1 表示右脚支撑、左腿抬起。鸭子用约 1.5 秒抬到单脚并保持。"
   }
 ]
