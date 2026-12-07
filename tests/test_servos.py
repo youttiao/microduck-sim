@@ -28,8 +28,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from md_sim import upstream  # noqa: E402
-from md_sim.policy import PolicySpec  # noqa: E402
+from md_sim.policy import PolicySpec, normalise_servos  # noqa: E402
+from md_sim.policy import _apply_manifest  # noqa: E402
 from md_sim.render import (  # noqa: E402
+    SERVO_PROFILES,
     SERVOS,
     _build_model,
     _seed_goal_history,
@@ -58,12 +60,52 @@ def test_an_unknown_servo_is_refused() -> None:
         _servo_profile("xl-330")
 
 
+def test_the_spellings_are_the_site_spellings() -> None:
+    """The site and the simulator have to agree on what a servo is called.
+
+    If they disagree, the site shows a policy as HD-1910 and the preview
+    refuses to render it — which reads as a broken preview, not as a typo in
+    somebody's manifest.
+    """
+    assert normalise_servos("xl330") == "xl330"
+    assert normalise_servos("HD1910") == "hd1910"
+    assert normalise_servos("HD-1910") == "hd1910"
+    assert normalise_servos("hd-1910") == "hd1910"
+    assert normalise_servos("XL-330") == "xl330"
+    assert normalise_servos("xl-1910") is None
+    assert normalise_servos("") is None
+    assert normalise_servos(None) is None
+    # Every servo the site knows has a plant here.
+    assert set(SERVO_PROFILES) == set(SERVOS)
+
+
+def _spec_from_manifest(manifest: dict) -> PolicySpec:
+    spec = PolicySpec(policy_id="t", onnx=Path("nope.onnx"))
+    _apply_manifest(spec, manifest)
+    return spec
+
+
+def test_the_manifest_is_read_the_same_way_the_site_reads_it() -> None:
+    spec = _spec_from_manifest({"robot": {"servos": "HD-1910"}})
+    assert spec.servos == "hd1910"
+    assert spec.servo_warning == ""
+
+    # A manifest that says nothing is the servo the duck ships with.
+    assert _spec_from_manifest({}).servos == "xl330"
+
+    # A servo nobody has: the preview falls back, and says so.
+    spec = _spec_from_manifest({"robot": {"servos": "xl-1910"}})
+    assert spec.servos == "xl330"
+    assert "xl-1910" in spec.servo_warning
+    assert any("xl-1910" in note for note in spec.notes())
+
+
 def test_the_hd1910_profile_points_at_a_real_parameter_file() -> None:
-    json_path = upstream.resolve_scene(SERVOS["hd1910"]["json_path"])
+    json_path = upstream.resolve_scene(SERVO_PROFILES["hd1910"]["json_path"])
     assert json_path.is_file(), f"{json_path} is missing"
     # The two servos must not be the same plant.
-    assert SERVOS["hd1910"]["kp_fw"] != SERVOS["xl330"]["kp_fw"]
-    assert SERVOS["hd1910"]["vin_min"] != SERVOS["xl330"]["vin_min"]
+    assert SERVO_PROFILES["hd1910"]["kp_fw"] != SERVO_PROFILES["xl330"]["kp_fw"]
+    assert SERVO_PROFILES["hd1910"]["vin_min"] != SERVO_PROFILES["xl330"]["vin_min"]
 
 
 def test_the_hd1910_branch_builds_the_feetech_controller() -> None:

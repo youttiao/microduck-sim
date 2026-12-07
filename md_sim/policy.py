@@ -35,6 +35,37 @@ CLASSES = ("a", "b", "c", "s")
 #: A class-`c` policy is driven by a phase the daemon generates; the window is fixed.
 END_PHASE = 0.7
 
+#: The servos a MicroDuck policy can be trained against.
+SERVOS = ("xl330", "hd1910")
+
+#: The servo a duck ships with, and therefore the one a manifest that says
+#: nothing is read as.
+DEFAULT_SERVOS = "xl330"
+
+
+def normalise_servos(value: Any) -> str | None:
+    """The servo a manifest names, or None when it names one we do not have.
+
+    The same rule the policy site uses, deliberately: `HD-1910`, `hd-1910`
+    and `hd1910` are one servo, and a manifest that names a servo nobody has
+    is read as the one the duck ships with. If the site and the simulator
+    disagreed about the spelling, the site would show a policy as HD-1910
+    and the preview would refuse to render it -- which reads as a broken
+    preview, not as a typo in somebody's manifest.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if not text:
+        return None
+    if text in SERVOS:
+        return text
+    squashed = text.replace("-", "").replace("_", "").replace(" ", "")
+    for servo in SERVOS:
+        if squashed == servo.replace("-", ""):
+            return servo
+    return None
+
 
 @dataclass
 class PolicySpec:
@@ -61,7 +92,7 @@ class PolicySpec:
     name: str | None = None
     description: str = ""
     source: str = ""
-    servos: str = "xl330"
+    servos: str = DEFAULT_SERVOS
     """Which servo the policy was trained against.
 
     The duck body is the same for both, so the MJCF does not change — but the
@@ -69,6 +100,14 @@ class PolicySpec:
     against or the preview shows a behaviour the robot cannot produce. It comes
     from the manifest's ``robot.servos``; a manifest that does not say is read
     as the XL330 the duck shipped with.
+    """
+
+    servo_warning: str = ""
+    """What the manifest's servo field said, when it did not name a servo.
+
+    The preview falls back to the default servo rather than refusing to
+    render, but it says so: a preview of the wrong plant is worse than no
+    preview, and the reader has to know which one they are looking at.
     """
 
     # -- derived ------------------------------------------------------------------
@@ -104,6 +143,8 @@ class PolicySpec:
     def notes(self) -> list[str]:
         """Plain-language notes the catalogue can show beside the video."""
         out: list[str] = []
+        if self.servo_warning:
+            out.append(self.servo_warning)
         if self.is_phase:
             completes = self.motion_completes_at_phi
             if completes is not None and completes > END_PHASE + 1e-6:
@@ -366,7 +407,17 @@ def _apply_manifest(spec: PolicySpec, manifest: dict[str, Any]) -> None:
     robot_block = manifest_block(manifest, "robot")
     servos = robot_block.get("servos")
     if isinstance(servos, str) and servos.strip():
-        spec.servos = servos.strip().lower()
+        named = normalise_servos(servos)
+        if named:
+            spec.servos = named
+        else:
+            # A servo nobody has. The preview falls back to the default plant
+            # rather than refusing to render, and says which one it used.
+            spec.servos = DEFAULT_SERVOS
+            spec.servo_warning = (
+                f"manifest 写的舵机 `{servos.strip()}` 不认识，预览按 "
+                f"{DEFAULT_SERVOS} 渲染 —— 这条策略是给哪种舵机训的说清楚了。"
+            )
     cmd = manifest_block(manifest, "command")
     period = cmd.get("period_s")
     if isinstance(period, (int, float)):

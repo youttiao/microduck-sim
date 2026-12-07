@@ -34,7 +34,7 @@ import mujoco
 import numpy as np
 
 from . import upstream
-from .policy import END_PHASE, PolicySpec
+from .policy import END_PHASE, SERVOS, PolicySpec
 from .version import renderer_commit, renderer_version
 
 #: The control loop's decimation. mjlab trains at 50 Hz with a 0.002 s timestep.
@@ -82,7 +82,7 @@ DEFAULT_GAIT_TWIST = (0.5, 0.0, 0.0)
 #: The BAM actuator's load-dependent voltage sag, as upstream's rehearsal uses it.
 VIN_DROP_GAIN = 0.1
 
-#: The servo each policy was trained against.
+#: The BAM parameters for each servo.
 #:
 #: The duck body is the same for both, so the MJCF does not change — but the
 #: PLANT does, and a preview rendered with the wrong servo shows a policy
@@ -90,7 +90,10 @@ VIN_DROP_GAIN = 0.1
 #: the original (firmware stiffness 200, floor 6.0 V); the HD-1910 is the
 #: Feetech (firmware stiffness 5, floor 7.0 V) and its parameter set is a JSON
 #: file, because BAM ships the Feetech controller but no 1910 profile.
-SERVOS: dict[str, dict] = {
+#:
+#: The names live in `policy.SERVOS`, so the simulator and the policy site
+#: agree on which servos exist and on how they are spelled.
+SERVO_PROFILES: dict[str, dict] = {
     "xl330": {
         "kp_fw": 200.0,
         "vin": 7.4,
@@ -104,12 +107,11 @@ SERVOS: dict[str, dict] = {
         "json_path": "src/mjlab_microduck/robot/hd1910/1910_m6.json",
     },
 }
-DEFAULT_SERVOS = "xl330"
 
 
 def _servo_profile(servos: str) -> dict:
     """The BAM parameters for one servo, or a refusal that says which ones exist."""
-    profile = SERVOS.get((servos or "").strip().lower())
+    profile = SERVO_PROFILES.get((servos or "").strip().lower())
     if profile is None:
         raise ValueError(
             f"servo {servos!r} is not one of {tuple(SERVOS)}. A policy previewed with "
@@ -212,7 +214,7 @@ def _build_model(spec: PolicySpec) -> tuple[Any, Any, Any]:
     """The MuJoCo model with the BAM actuator the policies were trained against.
 
     Which actuator depends on WHICH SERVO the policy was trained against (see
-    ``SERVOS``): the HD-1910's parameter set is a JSON file, because BAM ships
+    ``SERVO_PROFILES``): the HD-1910's parameter set is a JSON file, because BAM ships
     the Feetech controller but no 1910 profile, and its firmware gain (5) and
     voltage floor (7.0 V) are nothing like the XL330's (200 / 6.0 V).
     """
