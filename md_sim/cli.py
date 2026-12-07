@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from .policy import PolicySpec, load_spec
-from .render import RenderOptions, render
+from .render import SERVOS, RenderOptions, render
 from .video import write_mp4
 
 #: The publisher's encodings, and the install class each one implies.
@@ -54,6 +54,8 @@ def _apply_overrides(spec: PolicySpec, args: argparse.Namespace) -> PolicySpec:
         spec.duration_s = args.duration_s
     if args.scene:
         spec.scene = args.scene
+    if args.servos:
+        spec.servos = args.servos
     return spec
 
 
@@ -119,6 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="where in the cycle the move hands back (the daemon uses 0.7)")
     parser.add_argument("--duration-s", type=float, default=None, help="how many seconds of duck time to run")
     parser.add_argument("--scene", choices=["walk", "rollers", "ball"], default=None)
+    parser.add_argument("--servos", choices=sorted(SERVOS), default=None,
+                        help="which servo the policy was trained against (default: the "
+                             "manifest's robot.servos, or xl330). The plant differs, so a "
+                             "preview rendered with the wrong servo shows a behaviour the "
+                             "robot cannot produce.")
     parser.add_argument("--twist", type=str, default=None,
                         help="the command a gait is driven with, as VX,VY,YAW (default 0.5,0,0 for a gait)")
     parser.add_argument("--posture-flag", type=float, default=0.0,

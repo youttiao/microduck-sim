@@ -82,6 +82,41 @@ DEFAULT_GAIT_TWIST = (0.5, 0.0, 0.0)
 #: The BAM actuator's load-dependent voltage sag, as upstream's rehearsal uses it.
 VIN_DROP_GAIN = 0.1
 
+#: The servo each policy was trained against.
+#:
+#: The duck body is the same for both, so the MJCF does not change — but the
+#: PLANT does, and a preview rendered with the wrong servo shows a policy
+#: behaving in a way it cannot behave on the robot it is aimed at. The XL330 is
+#: the original (firmware stiffness 200, floor 6.0 V); the HD-1910 is the
+#: Feetech (firmware stiffness 5, floor 7.0 V) and its parameter set is a JSON
+#: file, because BAM ships the Feetech controller but no 1910 profile.
+SERVOS: dict[str, dict] = {
+    "xl330": {
+        "kp_fw": 200.0,
+        "vin": 7.4,
+        "vin_min": 6.0,
+        "json_path": None,
+    },
+    "hd1910": {
+        "kp_fw": 5.0,
+        "vin": 7.4,
+        "vin_min": 7.0,
+        "json_path": "src/mjlab_microduck/robot/hd1910/1910_m6.json",
+    },
+}
+DEFAULT_SERVOS = "xl330"
+
+
+def _servo_profile(servos: str) -> dict:
+    """The BAM parameters for one servo, or a refusal that says which ones exist."""
+    profile = SERVOS.get((servos or "").strip().lower())
+    if profile is None:
+        raise ValueError(
+            f"servo {servos!r} is not one of {tuple(SERVOS)}. A policy previewed with "
+            f"the wrong servo shows a behaviour the robot cannot produce."
+        )
+    return profile
+
 
 @dataclass
 class RenderOptions:
@@ -174,17 +209,75 @@ _SCENES = {
 
 
 def _build_model(spec: PolicySpec) -> tuple[Any, Any, Any]:
-    """The MuJoCo model with the BAM actuator the policies were trained against."""
+    """The MuJoCo model with the BAM actuator the policies were trained against.
+
+    Which actuator depends on WHICH SERVO the policy was trained against (see
+    ``SERVOS``): the HD-1910's parameter set is a JSON file, because BAM ships
+    the Feetech controller but no 1910 profile, and its firmware gain (5) and
+    voltage floor (7.0 V) are nothing like the XL330's (200 / 6.0 V).
+    """
     ip = upstream.infer_policy()
     xml = upstream.resolve_scene(_SCENES.get(spec.scene, _SCENES["walk"]))
-    bam_model = ip.load_bam_model(ip.BAM_KP_FW, 7.4, 0.0)
+    profile = _servo_profile(spec.servos)
+    if profile["json_path"]:
+        json_path = upstream.resolve_scene(profile["json_path"])
+        bam_model = ip.load_bam_model_from_json(
+            json_path, profile["kp_fw"], profile["vin"], 0.0
+        )
+    else:
+        bam_model = ip.load_bam_model(profile["kp_fw"], profile["vin"], 0.0)
     # The voltage sag gain: upstream's rehearsal default, and the middle of the
     # range the policies were trained over (0.0 - 0.2, per `BAM_VIN_DROP_GAIN_RANGE`).
     # With no sag at all the actuator is stronger than the policy ever saw.
     model, data, bam_ctrl, _names = ip.load_mujoco_with_bam(
-        str(xml), bam_model, 0.005, VIN_DROP_GAIN, ip.BAM_VIN_MIN
+        str(xml), bam_model, 0.005, VIN_DROP_GAIN, profile["vin_min"]
     )
     return model, data, bam_ctrl
+
+
+def _seed_goal_history(bam_ctrl, data) -> None:
+    """Give the Feetech controller its goal history, at the current pose.
+
+    BAM's ``STS3215Actuator`` — the controller behind the Feetech HD-1910 —
+    keeps the firmware's *slewed* goal in ``q_target_smooth``: each step the
+    internal target may move by at most ``max_velocity * dt`` toward the
+    commanded position. BAM creates that field only in ``load_log()``, the
+    path taken when reading an identification log, and this simulator never
+    takes it — so the first update raises ``AttributeError: 'STS3215Actuator'
+    object has no attribute 'q_target_smooth'``. That is the crash
+    microduck-sim issue #1 reports.
+
+    So the field has to be CREATED here, and then seeded from the CURRENT
+    joint positions: seeding starts the limiter where the robot actually is,
+    instead of ramping toward it across the first steps. It has to happen on
+    every reset: the preview places the duck at home before every run, and a
+    partially-seeded history would carry the old goal into the new pose.
+
+    The XL330 has no such field, so nothing happens for it.
+    """
+    if bam_ctrl is None:
+        return
+    # The controller holds the BAM *model*, and the model holds the actuator
+    # that has the goal field. (`bam_ctrl.actuator` is the joint-name list,
+    # not the actuator object.)
+    model = getattr(bam_ctrl, "model", None)
+    if model is None:
+        return
+    actuator = getattr(model, "actuator", None)
+    if actuator is None:
+        return
+    qpos_indexes = getattr(bam_ctrl, "qpos_indexes", None)
+    if qpos_indexes is None:
+        return
+    # The XL330 (and any actuator without the limiter) has no goal history:
+    # the limiter lives on the actuator's parameter model, as `max_velocity`.
+    params = getattr(actuator, "model", None)
+    if params is None or not hasattr(params, "max_velocity"):
+        return
+    q = np.array(data.qpos[qpos_indexes], dtype=np.float64)
+    if not hasattr(actuator, "q_target_smooth"):
+        actuator.q_target_smooth = np.zeros_like(q)
+    actuator.q_target_smooth = q.copy()
 
 
 def _place_home(model, data, policy, bam_ctrl=None) -> None:
@@ -208,6 +301,10 @@ def _place_home(model, data, policy, bam_ctrl=None) -> None:
         data.qpos[q] = policy.default_pose[i]
     if bam_ctrl is not None:
         bam_ctrl.reset(data.qpos)   # clears voltage-drop state, q_target = current qpos
+        # The Feetech controller's slewed goal has to exist before the first
+        # update, and it has to start from the pose the duck is in (see
+        # `_seed_goal_history`).
+        _seed_goal_history(bam_ctrl, data)
     policy.set_position_targets(policy.default_pose)
     mujoco.mj_forward(model, data)
 
@@ -534,6 +631,7 @@ def render(spec: PolicySpec, options: RenderOptions | None = None) -> RenderResu
         ),
         "end_phase": END_PHASE,
         "scene": spec.scene,
+        "servos": spec.servos,
         "command": command,
         "truncated": truncated,
         # Which renderer made this report. A published report is a snapshot and

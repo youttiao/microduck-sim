@@ -61,6 +61,15 @@ class PolicySpec:
     name: str | None = None
     description: str = ""
     source: str = ""
+    servos: str = "xl330"
+    """Which servo the policy was trained against.
+
+    The duck body is the same for both, so the MJCF does not change — but the
+    plant does, and the simulator has to model the plant the policy was trained
+    against or the preview shows a behaviour the robot cannot produce. It comes
+    from the manifest's ``robot.servos``; a manifest that does not say is read
+    as the XL330 the duck shipped with.
+    """
 
     # -- derived ------------------------------------------------------------------
 
@@ -354,6 +363,10 @@ def _apply_manifest(spec: PolicySpec, manifest: dict[str, Any]) -> None:
     spec.install_class = _manifest_class(manifest) or "a"
     spec.name = manifest.get("name")
     spec.description = manifest.get("description") or ""
+    robot_block = manifest_block(manifest, "robot")
+    servos = robot_block.get("servos")
+    if isinstance(servos, str) and servos.strip():
+        spec.servos = servos.strip().lower()
     cmd = manifest_block(manifest, "command")
     period = cmd.get("period_s")
     if isinstance(period, (int, float)):

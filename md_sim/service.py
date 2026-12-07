@@ -142,7 +142,11 @@ class Simulator:
             # not a crash.
             raise NoPublishedPreview(spec.policy_id)
         stat = spec.onnx.stat()
-        return f"{spec.policy_id}-{stat.st_mtime_ns:x}-{stat.st_size:x}-{options.fps}-{options.width}x{options.height}-{options.camera}"
+        # The servo is part of the key: the plant differs, so the same weights
+        # rendered against the XL330 and against the HD-1910 are two different
+        # clips and must not share a cache entry.
+        return (f"{spec.policy_id}-{stat.st_mtime_ns:x}-{stat.st_size:x}-{options.fps}-"
+                f"{options.width}x{options.height}-{options.camera}-{spec.servos}")
 
     def meta_for(self, spec: policy_mod.PolicySpec, options: RenderOptions | None = None) -> dict[str, Any]:
         """The render report for a policy.
