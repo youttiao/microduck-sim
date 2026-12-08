@@ -8,6 +8,14 @@
     "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck"
   },
   {
+    "slug": "expressive-cmu01t01playgroundjump-hd1910",
+    "repo_id": "youttiao/microduck-expressive-cmu01t01playgroundjump-hd1910",
+    "name": "expressive-cmu01t01playgroundjump-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck-HD1910"
+  },
+  {
     "slug": "expressive-cmu05t02dancearms",
     "repo_id": "youttiao/microduck-expressive-cmu05t02dancearms",
     "name": "expressive-cmu05t02dancearms",
@@ -40,12 +48,28 @@
     "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck"
   },
   {
+    "slug": "expressive-cmu43t01walk-hd1910",
+    "repo_id": "youttiao/microduck-expressive-cmu43t01walk-hd1910",
+    "name": "expressive-cmu43t01walk-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck-HD1910"
+  },
+  {
     "slug": "expressive-demosway",
     "repo_id": "youttiao/microduck-expressive-demosway",
     "name": "expressive-demosway",
     "klass": "C",
     "preview_url": "media/preview.mp4",
     "task_id": "Mjlab-Expressive-DemoSway-MicroDuck"
+  },
+  {
+    "slug": "expressive-demosway-hd1910",
+    "repo_id": "youttiao/microduck-expressive-demosway-hd1910",
+    "name": "expressive-demosway-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-DemoSway-MicroDuck-HD1910"
   },
   {
     "slug": "expressive-hmph-r2",
@@ -64,6 +88,22 @@
     "task_id": "Mjlab-Expressive-Tremendous-70-MicroDuck"
   },
   {
+    "slug": "flamingo-cycle-hard",
+    "repo_id": "youttiao/microduck-flamingo-cycle",
+    "name": "flamingo-cycle-hard",
+    "klass": "B",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck"
+  },
+  {
+    "slug": "flamingo-cycle-hard-hd1910",
+    "repo_id": "youttiao/microduck-flamingo-cycle-hd1910",
+    "name": "flamingo-cycle-hard-hd1910",
+    "klass": "B",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910"
+  },
+  {
     "slug": "groundpick-flat",
     "repo_id": "youttiao/microduck-groundpick-flat",
     "name": "groundpick-flat",
@@ -78,16 +118,5 @@
     "klass": "C",
     "preview_url": "media/preview.mp4",
     "task_id": "Mjlab-Spin-Flat-MicroDuck"
-  },
-  {
-    "slug": "flamingo-cycle-hard",
-    "repo_id": "youttiao/microduck-flamingo-cycle",
-    "name": "flamingo-cycle-hard",
-    "klass": "B",
-    "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck",
-    "twist": [1.0, 1.0, 0.0],
-    "duration_s": 6.0,
-    "note": "回放按 twist = [flag, side, 0] 录制：flag = 1 要求单脚站立，side = +1 表示右脚支撑、左腿抬起。鸭子用约 1.5 秒抬到单脚并保持。"
   }
 ]
