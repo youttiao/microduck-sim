@@ -32,6 +32,14 @@
     "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck"
   },
   {
+    "slug": "expressive-cmu05t05dancehighkick-hd1910",
+    "repo_id": "youttiao/microduck-expressive-cmu05t05dancehighkick-hd1910",
+    "name": "expressive-cmu05t05dancehighkick-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck-HD1910"
+  },
+  {
     "slug": "expressive-cmu09t05run",
     "repo_id": "youttiao/microduck-expressive-cmu09t05run",
     "name": "expressive-cmu09t05run",
@@ -80,6 +88,14 @@
     "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck"
   },
   {
+    "slug": "expressive-hmph-r2-hd1910",
+    "repo_id": "youttiao/microduck-expressive-hmph-r2-hd1910",
+    "name": "expressive-hmph-r2-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck-HD1910"
+  },
+  {
     "slug": "expressive-tremendous-70",
     "repo_id": "youttiao/microduck-expressive-tremendous-70",
     "name": "expressive-tremendous-70",
@@ -118,5 +134,13 @@
     "klass": "C",
     "preview_url": "media/preview.mp4",
     "task_id": "Mjlab-Spin-Flat-MicroDuck"
+  },
+  {
+    "slug": "spin-flat-hd1910",
+    "repo_id": "youttiao/microduck-spin-flat-hd1910",
+    "name": "spin-flat-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Spin-Flat-MicroDuck-HD1910"
   }
 ]
