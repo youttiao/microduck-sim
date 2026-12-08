@@ -40,6 +40,30 @@ from replay_common import PLATFORM, REPLAY_DIR, TARGETS  # noqa: E402
 #: so the file does not churn when the two producers are used interchangeably.
 TARGET_FIELDS = ("slug", "repo_id", "name", "klass", "preview_url", "task_id")
 
+#: What the site does NOT know: how a policy has to be driven. A slot policy
+#: whose command channel is not a velocity (the flamingo's twist slots carry
+#: [flag, side, 0]) has to be recorded with its own command, and only this
+#: repository knows what that command is. These fields are therefore carried
+#: over from the committed target list when the list is refreshed from the site
+#: -- a refresh that dropped them would silently re-record those policies with
+#: the default gait command, which is a command they never saw.
+LOCAL_FIELDS = ("twist", "duration_s", "note")
+
+
+def local_overrides() -> dict[str, dict]:
+    """The per-policy settings the committed target list already carries."""
+    try:
+        payload = json.loads(TARGETS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, list):
+        return {}
+    return {
+        t.get("slug"): {k: t[k] for k in LOCAL_FIELDS if k in t}
+        for t in payload
+        if isinstance(t, dict) and t.get("slug")
+    }
+
 
 def targets_from_site(site: str) -> list[dict]:
     """The policies the live site says are ours, in the shape the exporter reads."""
@@ -60,8 +84,10 @@ def targets_from_site(site: str) -> list[dict]:
     if not ours:
         raise SystemExit(f"{url} lists no policy as ours -- is `ours` in the API yet?")
 
-    targets = [
-        {
+    keep = local_overrides()
+    targets = []
+    for p in ours:
+        target = {
             "slug": p.get("slug"),
             "repo_id": p.get("repo"),
             "name": p.get("name"),
@@ -69,8 +95,8 @@ def targets_from_site(site: str) -> list[dict]:
             "preview_url": p.get("preview_url"),
             "task_id": p.get("task_id"),
         }
-        for p in ours
-    ]
+        target.update(keep.get(target["slug"] or "", {}))
+        targets.append(target)
     return sorted(targets, key=lambda t: t["slug"] or "")
 
 

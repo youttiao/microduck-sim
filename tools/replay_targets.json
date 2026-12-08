@@ -5,7 +5,12 @@
     "name": "expressive-cmu01t01playgroundjump",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck"
+    "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu01t01playgroundjump-hd1910",
@@ -13,7 +18,12 @@
     "name": "expressive-cmu01t01playgroundjump-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck-HD1910"
+    "task_id": "Mjlab-Expressive-Cmu01T01PlaygroundJump-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu05t02dancearms",
@@ -21,7 +31,12 @@
     "name": "expressive-cmu05t02dancearms",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck"
+    "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu05t02dancearms-hd1910",
@@ -29,7 +44,12 @@
     "name": "expressive-cmu05t02dancearms-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck-HD1910"
+    "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu05t05dancehighkick",
@@ -37,7 +57,12 @@
     "name": "expressive-cmu05t05dancehighkick",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck"
+    "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu05t05dancehighkick-hd1910",
@@ -45,7 +70,12 @@
     "name": "expressive-cmu05t05dancehighkick-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck-HD1910"
+    "task_id": "Mjlab-Expressive-Cmu05T05DanceHighKick-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu09t05run",
@@ -53,7 +83,12 @@
     "name": "expressive-cmu09t05run",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu09T05Run-MicroDuck"
+    "task_id": "Mjlab-Expressive-Cmu09T05Run-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu43t01walk",
@@ -61,7 +96,12 @@
     "name": "expressive-cmu43t01walk",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck"
+    "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-cmu43t01walk-hd1910",
@@ -69,7 +109,12 @@
     "name": "expressive-cmu43t01walk-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck-HD1910"
+    "task_id": "Mjlab-Expressive-Cmu43T01Walk-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-demosway",
@@ -77,7 +122,12 @@
     "name": "expressive-demosway",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-DemoSway-MicroDuck"
+    "task_id": "Mjlab-Expressive-DemoSway-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-demosway-hd1910",
@@ -85,7 +135,12 @@
     "name": "expressive-demosway-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-DemoSway-MicroDuck-HD1910"
+    "task_id": "Mjlab-Expressive-DemoSway-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-hmph-r2",
@@ -93,7 +148,12 @@
     "name": "expressive-hmph-r2",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck"
+    "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-hmph-r2-hd1910",
@@ -101,7 +161,12 @@
     "name": "expressive-hmph-r2-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck-HD1910"
+    "task_id": "Mjlab-Expressive-Hmph-R2-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "expressive-tremendous-70",
@@ -109,7 +174,25 @@
     "name": "expressive-tremendous-70",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Expressive-Tremendous-70-MicroDuck"
+    "task_id": "Mjlab-Expressive-Tremendous-70-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "slug": "expressive-tremendous-70-hd1910",
+    "repo_id": "youttiao/microduck-expressive-tremendous-70-hd1910",
+    "name": "expressive-tremendous-70-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Tremendous-70-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "flamingo-cycle-hard",
@@ -117,7 +200,14 @@
     "name": "flamingo-cycle-hard",
     "klass": "B",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck"
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck",
+    "twist": [
+      1.0,
+      1.0,
+      0.0
+    ],
+    "duration_s": 6.0,
+    "note": "回放按 twist = [flag, side, 0] 录制：flag = 1 要求单脚站立，side = +1 表示右脚支撑、左腿抬起。鸭子用约 1.5 秒抬到单脚并保持。"
   },
   {
     "slug": "flamingo-cycle-hard-hd1910",
@@ -125,7 +215,14 @@
     "name": "flamingo-cycle-hard-hd1910",
     "klass": "B",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910"
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910",
+    "twist": [
+      1.0,
+      1.0,
+      0.0
+    ],
+    "duration_s": 6.0,
+    "note": "回放按 twist = [flag, side, 0] 录制：flag = 1 要求单脚站立，side = +1 表示右脚支撑、左腿抬起。鸭子用约 1.5 秒抬到单脚并保持。"
   },
   {
     "slug": "flamingo-cycle-hard-hd1910-v2",
@@ -133,7 +230,14 @@
     "name": "flamingo-cycle-hard-hd1910-v2",
     "klass": "B",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910"
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910",
+    "twist": [
+      1.0,
+      1.0,
+      0.0
+    ],
+    "duration_s": 6.0,
+    "note": "回放按 twist = [flag, side, 0] 录制：flag = 1 要求单脚站立，side = +1 表示右脚支撑、左腿抬起。鸭子用约 1.5 秒抬到单脚并保持。"
   },
   {
     "slug": "groundpick-flat",
@@ -141,7 +245,12 @@
     "name": "groundpick-flat",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-GroundPick-Flat-MicroDuck"
+    "task_id": "Mjlab-GroundPick-Flat-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "groundpick-flat-hd1910",
@@ -149,7 +258,12 @@
     "name": "groundpick-flat-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-GroundPick-Flat-MicroDuck-HD1910"
+    "task_id": "Mjlab-GroundPick-Flat-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "spin-flat",
@@ -157,7 +271,12 @@
     "name": "spin-flat",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Spin-Flat-MicroDuck"
+    "task_id": "Mjlab-Spin-Flat-MicroDuck",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   {
     "slug": "spin-flat-hd1910",
@@ -165,6 +284,11 @@
     "name": "spin-flat-hd1910",
     "klass": "C",
     "preview_url": "media/preview.mp4",
-    "task_id": "Mjlab-Spin-Flat-MicroDuck-HD1910"
+    "task_id": "Mjlab-Spin-Flat-MicroDuck-HD1910",
+    "twist": [
+      0.0,
+      0.0,
+      0.0
+    ]
   }
 ]
