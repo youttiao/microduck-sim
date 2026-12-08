@@ -187,6 +187,12 @@ _CAMERAS = {
     "side": (0.0, -8.0, 0.70),
     "three-quarter": (140.0, -14.0, 0.80),
     "close": (100.0, -6.0, 0.50),
+    # A three-quarter view from well above: 45 degrees around from the front and
+    # 30 degrees of elevation, so the duck's feet, its side and its top are all
+    # visible at once. The shallow angles above hide the feet behind the body,
+    # which is exactly what a gait's preview has to show.
+    "iso": (45.0, -30.0, 0.45),
+    "iso-left": (135.0, -30.0, 0.45),
 }
 
 

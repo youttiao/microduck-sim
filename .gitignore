@@ -5,3 +5,6 @@ __pycache__/
 .sim-cache/
 *.mp4
 *.onnx
+
+# MuJoCo writes this when a model fails to load; the batch leaves it behind.
+MUJOCO_LOG.TXT
