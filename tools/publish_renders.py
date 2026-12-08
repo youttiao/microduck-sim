@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -68,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # The one thing that has to be true for any of this to be visible.
-    check = run(["ssh", *([os.environ["MICRODUCK_SSH_OPTS"]] if os.environ.get("MICRODUCK_SSH_OPTS") else []), args.host,
+    check = run(["ssh", *shlex.split(os.environ.get("MICRODUCK_SSH_OPTS", "")), args.host,
                  f"grep -c 'location /renders/' /etc/nginx/sites-available/microduck || true"],
                 capture_output=True, text=True)
     found = check.stdout.strip()
