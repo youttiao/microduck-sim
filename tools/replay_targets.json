@@ -24,6 +24,14 @@
     "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck"
   },
   {
+    "slug": "expressive-cmu05t02dancearms-hd1910",
+    "repo_id": "youttiao/microduck-expressive-cmu05t02dancearms-hd1910",
+    "name": "expressive-cmu05t02dancearms-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-Expressive-Cmu05T02DanceArms-MicroDuck-HD1910"
+  },
+  {
     "slug": "expressive-cmu05t05dancehighkick",
     "repo_id": "youttiao/microduck-expressive-cmu05t05dancehighkick",
     "name": "expressive-cmu05t05dancehighkick",
@@ -120,12 +128,28 @@
     "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910"
   },
   {
+    "slug": "flamingo-cycle-hard-hd1910-v2",
+    "repo_id": "youttiao/microduck-flamingo-cycle-hd1910-v2",
+    "name": "flamingo-cycle-hard-hd1910-v2",
+    "klass": "B",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-FlamingoCycleHard-Flat-MicroDuck-HD1910"
+  },
+  {
     "slug": "groundpick-flat",
     "repo_id": "youttiao/microduck-groundpick-flat",
     "name": "groundpick-flat",
     "klass": "C",
     "preview_url": "media/preview.mp4",
     "task_id": "Mjlab-GroundPick-Flat-MicroDuck"
+  },
+  {
+    "slug": "groundpick-flat-hd1910",
+    "repo_id": "youttiao/microduck-groundpick-flat-hd1910",
+    "name": "groundpick-flat-hd1910",
+    "klass": "C",
+    "preview_url": "media/preview.mp4",
+    "task_id": "Mjlab-GroundPick-Flat-MicroDuck-HD1910"
   },
   {
     "slug": "spin-flat",
